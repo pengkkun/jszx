@@ -1,0 +1,58 @@
+[
+  {
+    "sku": "NYJ11.10-CBK210828712",
+    "observed_fields": {
+      "garment_type": "coat",
+      "construction": "double-breasted front with wide notched lapels",
+      "sleeves": "long sleeves",
+      "hood": "no hood",
+      "closure": "front button closure, double-breasted",
+      "collar": "wide notched lapel collar",
+      "length": "mid-thigh to upper-thigh length",
+      "fit": "oversized, loose fit",
+      "surface": "textured, curly pile surface",
+      "quilting": "no visible quilting",
+      "pattern": "solid",
+      "scene": "white studio background with model in Photos 1-2; flat garment in Photo 3"
+    }
+  },
+  {
+    "sku": "NYJ11.10-CAD240918502",
+    "observed_fields": {
+      "garment_type": "fleece jacket",
+      "outerwear_style": "casual fleece zip-up jacket",
+      "construction": "set-in long sleeves, straight hem, full front zip",
+      "sleeves": "long sleeves with simple cuffs",
+      "hood": "no hood",
+      "closure": "full-length center front zipper",
+      "pockets": "two front side pockets",
+      "collar": "stand collar",
+      "length": "hip length",
+      "fit": "relaxed fit",
+      "surface": "textured fleece pile",
+      "fabric_appearance": "soft, plush fleece",
+      "quilting": "no quilting",
+      "pattern": "solid",
+      "scene": "studio product/model shot"
+    }
+  },
+  {
+    "sku": "NYJ11.10-CBK210831712",
+    "observed_fields": {
+      "garment_type": "jacket",
+      "outerwear_style": "fleece-style casual double-breasted jacket",
+      "sleeves": "long sleeves",
+      "hood": "no hood visible",
+      "closure": "double-breasted buttons",
+      "pockets": "side pockets",
+      "collar": "wide notched lapel collar",
+      "length": "hip length, extends below waist",
+      "fit": "relaxed oversized fit",
+      "surface": "textured curly pile surface",
+      "fabric_appearance": "soft pile outer material",
+      "quilting": "no visible quilting",
+      "pattern": "solid",
+      "scene": "studio try-on image with plain background"
+    }
+  }
+]

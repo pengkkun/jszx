@@ -1,0 +1,243 @@
+{
+  "JUY-5MzexKEK": {
+    "observations": {
+      "neckline": "High stand-up funnel collar with a short half-zip opening at the centre front",
+      "closure": "Short black zip fastener at the neck with a visible zip pull, opening from the collar down to the chest",
+      "fit": "Relaxed, loosely shaped body with dropped raglan shoulder seams",
+      "sleeves": "Long raglan sleeves ending in ribbed cuffs",
+      "hem": "Ribbed straight hem band",
+      "pockets": "Large front kangaroo pocket with slanted side openings",
+      "surface": "Smooth soft sweatshirt face with visible raglan seam lines and a knitted rib collar trim",
+      "silhouette": "Straight pullover body with a loose relaxed cut"
+    },
+    "matched_attributes": [
+      {
+        "phrase": "Pullover",
+        "evidence_quote": "Straight pullover body with a loose relaxed cut",
+        "priority": 1
+      },
+      {
+        "phrase": "Casual",
+        "evidence_quote": "Women’s fashionable, casual, relaxed-fit -color sweatshirt",
+        "priority": 2
+      },
+      {
+        "phrase": "Loose",
+        "evidence_quote": "Relaxed, loosely shaped body with dropped raglan shoulder seams",
+        "priority": 3
+      },
+      {
+        "phrase": "Pockets",
+        "evidence_quote": "Large front kangaroo pocket with slanted side openings",
+        "priority": 4
+      },
+      {
+        "phrase": "Zipper",
+        "evidence_quote": "Short black zip fastener at the neck with a visible zip pull, opening from the collar down to the chest",
+        "priority": 5
+      },
+      {
+        "phrase": "Zip Up",
+        "evidence_quote": "Short black zip fastener at the neck with a visible zip pull, opening from the collar down to the chest",
+        "priority": 6
+      },
+      {
+        "phrase": "Soft",
+        "evidence_quote": "Smooth soft sweatshirt face with visible raglan seam lines and a knitted rib collar trim",
+        "priority": 7
+      },
+      {
+        "phrase": "Trendy",
+        "evidence_quote": "Women’s fashionable, casual, relaxed-fit -color sweatshirt",
+        "priority": 8
+      },
+      {
+        "phrase": "Warm",
+        "evidence_quote": "Long raglan sleeves ending in ribbed cuffs",
+        "priority": 9
+      },
+      {
+        "phrase": "Winter",
+        "evidence_quote": "Long raglan sleeves ending in ribbed cuffs",
+        "priority": 10
+      },
+      {
+        "phrase": "Outdoor",
+        "evidence_quote": "Women’s fashionable, casual, relaxed-fit -color sweatshirt",
+        "priority": 11
+      },
+      {
+        "phrase": "Travel",
+        "evidence_quote": "Women’s fashionable, casual, relaxed-fit -color sweatshirt",
+        "priority": 12
+      },
+      {
+        "phrase": "Regular Fit",
+        "evidence_quote": "Relaxed, loosely shaped body with dropped raglan shoulder seams",
+        "priority": 13
+      }
+    ],
+    "visual_attribute_suggestions": [
+      {
+        "phrase": "Half Zip Neck",
+        "evidence_quote": "Short black zip fastener at the neck with a visible zip pull, opening from the collar down to the chest"
+      },
+      {
+        "phrase": "Funnel Neck",
+        "evidence_quote": "High stand-up funnel collar with a short half-zip opening at the centre front"
+      },
+      {
+        "phrase": "Ribbed Cuffs",
+        "evidence_quote": "Long raglan sleeves ending in ribbed cuffs"
+      },
+      {
+        "phrase": "Ribbed Hem",
+        "evidence_quote": "Ribbed straight hem band"
+      },
+      {
+        "phrase": "Kangaroo Pocket",
+        "evidence_quote": "Large front kangaroo pocket with slanted side openings"
+      },
+      {
+        "phrase": "Raglan Sleeves",
+        "evidence_quote": "Long raglan sleeves ending in ribbed cuffs"
+      }
+    ],
+    "visual_core_suggestions": [
+      {
+        "phrase": "Half Zip Sweatshirt",
+        "evidence_quote": "Short black zip fastener at the neck with a visible zip pull, opening from the collar down to the chest"
+      },
+      {
+        "phrase": "Funnel Neck Sweatshirt",
+        "evidence_quote": "High stand-up funnel collar with a short half-zip opening at the centre front"
+      }
+    ]
+  },
+  "JUY-OJB1ErgX": {
+    "observations": {
+      "neckline": "high stand collar with a metal half-zip opening at the front",
+      "closure": "zip up half zip at the neck",
+      "fit": "loose relaxed fit",
+      "sleeves": "long sleeve with ribbed cuffs",
+      "hem": "ribbed straight hem",
+      "pockets": "large front kangaroo pocket",
+      "silhouette": "oversized relaxed pullover silhouette",
+      "pattern": "solid plain surface with no print",
+      "surface_texture": "smooth jersey face with a subtle fleece-like finish",
+      "styled_with": "distressed denim jeans"
+    },
+    "matched_attributes": [
+      {
+        "phrase": "Zipper",
+        "evidence_quote": "high stand collar with a metal half-zip opening at the front",
+        "priority": 1
+      },
+      {
+        "phrase": "Zip Up",
+        "evidence_quote": "zip up half zip at the neck",
+        "priority": 2
+      },
+      {
+        "phrase": "Pockets",
+        "evidence_quote": "large front kangaroo pocket",
+        "priority": 3
+      },
+      {
+        "phrase": "Long",
+        "evidence_quote": "long sleeve with ribbed cuffs",
+        "priority": 4
+      },
+      {
+        "phrase": "Loose",
+        "evidence_quote": "loose relaxed fit",
+        "priority": 5
+      },
+      {
+        "phrase": "Oversized",
+        "evidence_quote": "oversized relaxed pullover silhouette",
+        "priority": 6
+      },
+      {
+        "phrase": "Pullover",
+        "evidence_quote": "oversized relaxed pullover silhouette",
+        "priority": 7
+      },
+      {
+        "phrase": "Casual",
+        "evidence_quote": "styled_with distressed denim jeans",
+        "priority": 8
+      },
+      {
+        "phrase": "Cute",
+        "evidence_quote": "old ERP title: Cute Sweatshirts for Women",
+        "priority": 9
+      },
+      {
+        "phrase": "Warm",
+        "evidence_quote": "subtle fleece-like finish",
+        "priority": 10
+      },
+      {
+        "phrase": "Winter",
+        "evidence_quote": "high stand collar with a metal half-zip opening at the front",
+        "priority": 11
+      },
+      {
+        "phrase": "Outdoor",
+        "evidence_quote": "high stand collar with a metal half-zip opening at the front",
+        "priority": 12
+      },
+      {
+        "phrase": "Travel",
+        "evidence_quote": "loose relaxed fit",
+        "priority": 13
+      },
+      {
+        "phrase": "Work",
+        "evidence_quote": "loose relaxed fit",
+        "priority": 14
+      }
+    ],
+    "visual_attribute_suggestions": [
+      {
+        "phrase": "Half Zip",
+        "evidence_quote": "high stand collar with a metal half-zip opening at the front"
+      },
+      {
+        "phrase": "Stand Collar",
+        "evidence_quote": "high stand collar with a metal half-zip opening at the front"
+      },
+      {
+        "phrase": "Ribbed Cuffs",
+        "evidence_quote": "long sleeve with ribbed cuffs"
+      },
+      {
+        "phrase": "Kangaroo Pocket",
+        "evidence_quote": "large front kangaroo pocket"
+      },
+      {
+        "phrase": "Relaxed Fit",
+        "evidence_quote": "loose relaxed fit"
+      },
+      {
+        "phrase": "Long Sleeve",
+        "evidence_quote": "long sleeve with ribbed cuffs"
+      }
+    ],
+    "visual_core_suggestions": [
+      {
+        "phrase": "Half Zip Sweatshirt",
+        "evidence_quote": "high stand collar with a metal half-zip opening at the front"
+      },
+      {
+        "phrase": "Zip Neck Sweatshirt",
+        "evidence_quote": "zip up half zip at the neck"
+      },
+      {
+        "phrase": "Kangaroo Pocket Sweatshirt",
+        "evidence_quote": "large front kangaroo pocket"
+      }
+    ]
+  }
+}

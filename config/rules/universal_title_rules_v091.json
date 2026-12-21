@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "version": "0.9.3",
+  "purpose": "所有品类标题共用底线，站点和品类特有参数从 category_profiles 选择",
+  "priority_order": [
+    "商品与SKU结构有效性",
+    "可信商品结构化字段",
+    "真实主图视觉观察",
+    "品类规则",
+    "全品类质量规则",
+    "标题SEO候选词库",
+    "原标题仅用于学习写法"
+  ],
+  "workflow": [
+    "导入商品（原页面）",
+    "导入词表（原页面）",
+    "在原任务页选择品类",
+    "按主SKU聚合子SKU",
+    "代表图视觉确认",
+    "有据选词",
+    "AI生成与复核",
+    "人工审稿",
+    "原Excel副本回填"
+  ],
+  "hard_constraints": {
+    "category": "商品类目必须与批次选择一致，不能用错误品类词库",
+    "variant": "同一父体只生成一条共用标题，不能将一个SKU颜色尺码强加给所有变体",
+    "evidence": "视觉词用已读主图；材质/尺码/包装量用明确可信字段；原标题和搜索词不证明实物事实",
+    "accuracy": "禁止虚构品牌商标、成分、规格、数量、认证、功能及不适用产品类目",
+    "image": "图像链接无法读取时不能捏造“已核验”图片观察",
+    "export": "禁止覆盖原始Excel；不得无故改写图片、SKU、价格、AG-AL等非标题列",
+    "repetition": "长尾提取属性时必须验证来源和图片事实；已用于核心词、双长尾或属性的相同词根不可重复占用。"
+  },
+  "flexible_constraints": {
+    "natural_language": "允许语序变化、同义词、形态变化和英国站英语自然措辞；词库是建议不是字词白名单",
+    "seo": "先从完整可用长尾池中按真实商品辨识特征排序，比较有不同证据的双长尾，不在第一个通用组合停下；不足时才退回泛词。词库词语不是商品事实",
+    "length": "所有品类统一采用 config/rules/title_global.json 规定的标题字符范围（含空格/标点）；人工明确确认后的文案诊断覆盖不等于AI校验通过",
+    "quality": "避免同义堆叠、无意义场景扩充、明显重复人群词和商品名"
+  },
+  "human_approval": {
+    "confirmed_title_overrides_automatic_copy_diagnostics": true,
+    "requires_nonblank_saved_title_and_existing_sku": true,
+    "persist_shasum_and_invalidate_after_product_or_photo_change": true,
+    "technical_errors_not_overrideable": true,
+    "preserve_original_diagnostics": true
+  },
+  "future_categories": "新类目只注册 category_profiles 和规则/校验模块；业务页、SKU归组、任务队列和导出不用增加页面",
+  "stage1_v100_pending_integration": {
+    "recorded_user_product_category_as_evidence": "用户在商品管理中明确选定、并导入对应类目，可视为用户指定商品类别；视觉识别得到宽泛上位类目不应自动阻断，但有高置信矛盾时人工核查。",
+    "derived_keyword_fragments": "仅删除不适用、未经核实且可独立剔除的颜色、尺码、材质、包装数量、功能、图案、节日等片段；保留原词、来源、删改日志、特征占用；禁止删除品类核心名词或否定词以转义。",
+    "next_stage": "实际生成、人工审核、Excel回填阶段须共用上述删词审计逻辑；阶段一仅建立底层模块和档案，不视为已进入正式写作流程。"
+  }
+}

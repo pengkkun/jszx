@@ -1,0 +1,124 @@
+{
+  "source": "任务#43历史AI识图文字（不能视为照片人工确认）",
+  "observations": {
+    "neckline": "敞开式 V 领带一体式兜帽，兜帽配有同色抽绳与银色绳头",
+    "closure": "前中全拉链通体银色金属拉链，下摆处可见第二只管状拉链头",
+    "fit": "宽松版型，落肩袖，罗纹袖口与罗纹下摆，前侧两个贴袋，袖口有拇指孔",
+    "surface": "平滑针织表层，可见柔软绒面手感",
+    "sleeves": "长袖落肩，罗纹袖口带拇指孔",
+    "hem": "宽罗纹下摆"
+  },
+  "matched_attributes": [
+    {
+      "phrase": "Hooded",
+      "evidence_quote": "敞开式 V 领带一体式兜帽，兜帽配有同色抽绳与银色绳头",
+      "priority": 1
+    },
+    {
+      "phrase": "Full Zip",
+      "evidence_quote": "前中全拉链通体银色金属拉链",
+      "priority": 2
+    },
+    {
+      "phrase": "Zip Up",
+      "evidence_quote": "前中全拉链通体银色金属拉链",
+      "priority": 3
+    },
+    {
+      "phrase": "Zipper",
+      "evidence_quote": "前中全拉链通体银色金属拉链，下摆处可见第二只管状拉链头",
+      "priority": 4
+    },
+    {
+      "phrase": "Pockets",
+      "evidence_quote": "前侧两个贴袋",
+      "priority": 5
+    },
+    {
+      "phrase": "Drawstring",
+      "evidence_quote": "兜帽配有同色抽绳与银色绳头",
+      "priority": 6
+    },
+    {
+      "phrase": "Fleece",
+      "evidence_quote": "平滑针织表层，可见柔软绒面手感",
+      "priority": 7
+    },
+    {
+      "phrase": "Loose",
+      "evidence_quote": "宽松版型，落肩袖",
+      "priority": 8
+    },
+    {
+      "phrase": "Solid",
+      "evidence_quote": "Full-Zip Jacket For Women - Hooded Solid Colour With Side Pockets",
+      "priority": 9
+    },
+    {
+      "phrase": "Casual",
+      "evidence_quote": "Full-Zip Jacket For Women - Hooded Solid Colour With Side Pockets Regular Fit Casual Top",
+      "priority": 10
+    },
+    {
+      "phrase": "Outdoor",
+      "evidence_quote": "Classic Travel Outwear Trendy Outdoor Cover Ups",
+      "priority": 11
+    },
+    {
+      "phrase": "Travel",
+      "evidence_quote": "Classic Travel Outwear Trendy Outdoor Cover Ups",
+      "priority": 12
+    },
+    {
+      "phrase": "Athletic",
+      "evidence_quote": "Regular Fit Casual Top High Street Walking Activewear",
+      "priority": 13
+    },
+    {
+      "phrase": "Spring",
+      "evidence_quote": "Trendy Outdoor Cover Ups Vintage Spring Sweaters",
+      "priority": 14
+    },
+    {
+      "phrase": "Comfortable",
+      "evidence_quote": "宽松版型，落肩袖，罗纹袖口与罗纹下摆",
+      "priority": 15
+    },
+    {
+      "phrase": "Trendy",
+      "evidence_quote": "Trendy Outdoor Cover Ups Vintage Spring Sweaters",
+      "priority": 16
+    },
+    {
+      "phrase": "Vintage",
+      "evidence_quote": "Trendy Outdoor Cover Ups Vintage Spring Sweaters",
+      "priority": 17
+    }
+  ],
+  "visual_suggestions": [
+    {
+      "phrase": "Ribbed Cuffs",
+      "evidence_quote": "罗纹袖口带拇指孔"
+    },
+    {
+      "phrase": "Ribbed Hem",
+      "evidence_quote": "宽罗纹下摆"
+    },
+    {
+      "phrase": "Drop Shoulder",
+      "evidence_quote": "宽松版型，落肩袖"
+    },
+    {
+      "phrase": "Thumb Holes",
+      "evidence_quote": "袖口有拇指孔"
+    },
+    {
+      "phrase": "Front Pockets",
+      "evidence_quote": "前侧两个贴袋"
+    },
+    {
+      "phrase": "Silver Zip",
+      "evidence_quote": "前中全拉链通体银色金属拉链"
+    }
+  ]
+}

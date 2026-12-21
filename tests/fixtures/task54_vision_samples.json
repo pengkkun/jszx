@@ -1,0 +1,191 @@
+{
+  "blue_flower_pending": {
+    "visible_garments": {
+      "value": "top and trousers",
+      "confidence": "high",
+      "evidence": "Visual report: top and trousers"
+    },
+    "piece_count": {
+      "value": "two pieces: top and trousers",
+      "confidence": "high",
+      "evidence": "Visual report: two pieces: top and trousers"
+    },
+    "is_loungewear": {
+      "value": "yes",
+      "confidence": "high",
+      "evidence": "Visual report: yes"
+    },
+    "is_tracksuit": {
+      "value": "no",
+      "confidence": "high",
+      "evidence": "Visual report: no"
+    },
+    "sleeves": {
+      "value": "long sleeves",
+      "confidence": "high",
+      "evidence": "Visual report: long sleeves"
+    },
+    "bottoms": {
+      "value": "full-length trousers",
+      "confidence": "high",
+      "evidence": "Visual report: full-length trousers"
+    },
+    "bottom_cuffs": {
+      "value": "plain hem, no cuff",
+      "confidence": "high",
+      "evidence": "Visual report: plain hem, no cuff"
+    },
+    "closure": {
+      "value": "button placket",
+      "confidence": "high",
+      "evidence": "Visual report: button placket"
+    },
+    "neckline": {
+      "value": "round neck",
+      "confidence": "high",
+      "evidence": "Visual report: round neck"
+    },
+    "pockets": {
+      "value": "two front patch pockets",
+      "confidence": "high",
+      "evidence": "Visual report: two front patch pockets"
+    },
+    "pattern": {
+      "value": "floral print",
+      "confidence": "high",
+      "evidence": "Visual report: floral print"
+    },
+    "theme": {
+      "value": "floral",
+      "confidence": "high",
+      "evidence": "Visual report: floral"
+    },
+    "motif": {
+      "value": "small flowers",
+      "confidence": "high",
+      "evidence": "Visual report: small flowers"
+    },
+    "colour": {
+      "value": "light blue with multicolour floral print",
+      "confidence": "high",
+      "evidence": "Visual report: light blue with multicolour floral print"
+    },
+    "fit": {
+      "value": "loose / relaxed",
+      "confidence": "high",
+      "evidence": "Visual report: loose / relaxed"
+    },
+    "is_sleepwear": {
+      "value": "uncertain",
+      "confidence": "uncertain",
+      "evidence": "category uncertain"
+    },
+    "is_pyjamas_set": {
+      "value": "uncertain",
+      "confidence": "uncertain",
+      "evidence": "category uncertain"
+    }
+  },
+  "bonne_nuit_confirmed": {
+    "is_sleepwear": {
+      "value": "yes",
+      "confidence": "high",
+      "evidence": "Visual report: yes"
+    },
+    "is_pyjamas_set": {
+      "value": "yes",
+      "confidence": "high",
+      "evidence": "Visual report: yes"
+    },
+    "visible_garments": {
+      "value": "top and trousers",
+      "confidence": "high",
+      "evidence": "Visual report: top and trousers"
+    },
+    "piece_count": {
+      "value": "two pieces: top and trousers",
+      "confidence": "high",
+      "evidence": "Visual report: two pieces: top and trousers"
+    },
+    "is_loungewear": {
+      "value": "yes",
+      "confidence": "high",
+      "evidence": "Visual report: yes"
+    },
+    "is_tracksuit": {
+      "value": "no",
+      "confidence": "high",
+      "evidence": "Visual report: no"
+    },
+    "sleeves": {
+      "value": "long sleeves",
+      "confidence": "high",
+      "evidence": "Visual report: long sleeves"
+    },
+    "bottoms": {
+      "value": "long trousers",
+      "confidence": "high",
+      "evidence": "Visual report: long trousers"
+    },
+    "bottom_cuffs": {
+      "value": "plain hem with contrast piping",
+      "confidence": "high",
+      "evidence": "Visual report: plain hem with contrast piping"
+    },
+    "closure": {
+      "value": "button front",
+      "confidence": "high",
+      "evidence": "Visual report: button front"
+    },
+    "neckline": {
+      "value": "notched collar with lapels",
+      "confidence": "high",
+      "evidence": "Visual report: notched collar with lapels"
+    },
+    "pockets": {
+      "value": "one chest pocket on top",
+      "confidence": "high",
+      "evidence": "Visual report: one chest pocket on top"
+    },
+    "pattern": {
+      "value": "orange flowers and script text",
+      "confidence": "high",
+      "evidence": "Visual report: orange flowers and script text"
+    },
+    "theme": {
+      "value": "floral 'bonne nuit' sleepwear",
+      "confidence": "high",
+      "evidence": "Visual report: floral 'bonne nuit' sleepwear"
+    },
+    "motif": {
+      "value": "flowers and text",
+      "confidence": "high",
+      "evidence": "Visual report: flowers and text"
+    },
+    "colour": {
+      "value": "cream base with orange accents and piping",
+      "confidence": "high",
+      "evidence": "Visual report: cream base with orange accents and piping"
+    },
+    "fit": {
+      "value": "relaxed",
+      "confidence": "high",
+      "evidence": "Visual report: relaxed"
+    },
+    "sport": {
+      "value": "none",
+      "confidence": "high",
+      "evidence": "Visual report: none"
+    },
+    "event": {
+      "value": "none",
+      "confidence": "high",
+      "evidence": "Visual report: none"
+    },
+    "flag": {
+      "value": "none",
+      "confidence": "high",
+      "evidence": "Visual report: none"
+    }
+  }
+}

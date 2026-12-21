@@ -1,0 +1,36 @@
+{
+  "task80": {
+    "garment_type": "jacket",
+    "outerwear_style": "denim jacket with fleece collar and lining",
+    "construction": "multi-panel front and back construction with a vertical front opening and attached collar",
+    "sleeves": "long sleeves with buttoned cuffs",
+    "hood": "none",
+    "closure": "front button placket",
+    "pockets": "two chest flap pockets and two lower front pockets",
+    "collar": "wide fleece collar",
+    "length": "hip length",
+    "surface": "dark denim twill surface with visible stitching, contrast between denim and fleece",
+    "fabric_appearance": "denim-like woven shell with fleece trim/lining visible at edges",
+    "inner_lining": "light-colored fleece lining visible at collar, front opening, cuffs, and hem",
+    "quilting": "none visible",
+    "pattern": "solid dark shell with solid light fleece trim",
+    "scene": "studio/model product photo against a plain white background"
+  },
+  "task82": {
+    "garment_type": "denim jacket",
+    "outerwear_style": "shearling-trimmed denim jacket",
+    "construction": "front button closure with vertical seams, chest flap pockets, and shearling-trimmed edges",
+    "sleeves": "long sleeves with buttoned cuffs and shearling trim at the cuffs",
+    "hood": "none",
+    "closure": "front button placket",
+    "pockets": "two chest flap pockets",
+    "collar": "shearling-trimmed fold-down collar",
+    "length": "short, approximately waist/hip length",
+    "surface": "dark denim with visible twill texture",
+    "fabric_appearance": "dark denim outer with light shearling/fleece trim",
+    "inner_lining": "light-colored shearling/fleece lining visible at openings and hem",
+    "quilting": "none visible",
+    "pattern": "solid denim with solid shearling trim; no pattern on the jacket itself",
+    "scene": "studio/plain background"
+  }
+}

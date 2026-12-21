@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "profile_id": "uk_womens_pyjamas",
+  "marketplace": "UK",
+  "locale": "en_GB",
+  "category_name_zh": "英国站女士睡衣（套装/长袖实例，类目统一为睡衣）",
+  "product_type_en": "Women's Pyjamas / PAJAMAS",
+  "status": "ready",
+  "keyword_roles": [
+    "core",
+    "attribute",
+    "longtail",
+    "hot",
+    "traffic",
+    "amazon_suggest"
+  ],
+  "vision_fields": [
+    "is_sleepwear",
+    "is_pyjamas_set",
+    "visible_garments",
+    "piece_count",
+    "sleeves",
+    "bottoms",
+    "bottom_cuffs",
+    "closure",
+    "neckline",
+    "pockets",
+    "pattern",
+    "theme",
+    "motif",
+    "colour",
+    "fit"
+  ],
+  "title_policy": {
+    "min_chars": 180,
+    "max_chars": 195,
+    "front_longtails": 2,
+    "max_front_chars": 105,
+    "ending_role": "core",
+    "rule_source": "全品类统一180–195字符；先尝试两属性一核心循环及来源双长尾；独立核心词不足时允许图片证据描述回退，严格审核并记录例外",
+    "flexible_title": false
+  },
+  "notes": "v0.9.7：全局180–195硬限制；双长尾与两件套/节日优先。若严格词槽因核心同义词冲突而失败，可有记录地改用已核实的识图描述扩写，不重复商品关键词；全程需人工核图。",
+  "manual_approval_priority": "manual_override_is_final_for_same_saved_title"
+}

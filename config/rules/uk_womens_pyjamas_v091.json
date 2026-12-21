@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "profile_id": "uk_womens_pyjamas",
+  "product_category": "UK女士睡衣",
+  "machine_types": [
+    "PAJAMAS",
+    "PYJAMAS",
+    "SLEEPWEAR"
+  ],
+  "site": "UK",
+  "locale": "en_GB",
+  "category_scope": "睡衣（非仅限长袖）；Long Sleeve 为可选已核实商品特征",
+  "core_name_choices": [
+    "Womens Pyjamas",
+    "Pyjamas for Women",
+    "Womens Pyjama Set",
+    "Ladies Pyjamas",
+    "Pjs for Women"
+  ],
+  "sentence_structure": [
+    "优先用品类名指明女士睡衣（可含套装）",
+    "再用主图能确认的上装/下装款式、袖长、开襟、图案、领口等",
+    "必要时补充有据的穿着使用场景（sleep/loungewear），不堆叠近义词"
+  ],
+  "advisory_title_chars": {
+    "min": 180,
+    "max": 195,
+    "hard_stop_at": 195,
+    "force_exact_length": true,
+    "reference": "config/rules/title_global.json"
+  },
+  "visual_evidence_allowed": [
+    "袖长和裤长",
+    "纽扣/套头",
+    "领型",
+    "口袋",
+    "明确的花卉/格纹/条纹/圣诞图案",
+    "照片明确能看出的上衣+长裤两件套",
+    "显而易见的宽松外形"
+  ],
+  "verified_fields_required": [
+    "棉/真丝/缎/毛/聚酯材质成分",
+    "大码/精确尺码范围",
+    "2 Pack多套包装数量",
+    "保暖/调温/透气等功能",
+    "护理工艺与认证",
+    "特定人群专用属性"
+  ],
+  "known_errors": [
+    {
+      "term": "2 Piece",
+      "meaning": "衣服上衣+裤装，可从同组完整主图核实"
+    },
+    {
+      "term": "2 Pack",
+      "meaning": "两套商品包装，不得从两件套推断"
+    },
+    {
+      "term": "Christmas",
+      "meaning": "需要明确的圣诞主题图案或可信字段，不因Christmas热搜而写"
+    },
+    {
+      "term": "Cotton / Silk / Satin",
+      "meaning": "旧标题和视觉质感不足以证实成分"
+    },
+    {
+      "term": "Plus Size",
+      "meaning": "必须覆盖整个父体变体的实际尺码范围"
+    },
+    {
+      "term": "Blue / Pink 等颜色",
+      "meaning": "除非能证实父体所有变体同色，否则共用标题不指定颜色"
+    }
+  ],
+  "exclude_other_products": [
+    "Nightdress",
+    "Nightgown",
+    "Nightie",
+    "Robe",
+    "Dressing Gown",
+    "Lingerie",
+    "Tracksuit",
+    "Maternity"
+  ],
+  "wordbank": {
+    "policy": "经过清洗的软关键词参考池；不能以词库来源代替商品证据，双长尾只在原双长尾策略中择优选取",
+    "reject_cross_category": true,
+    "use_hot_keywords_only_as_ideas": true,
+    "do_not_copy_old_title_unverified_claims": true
+  },
+  "image_truthfulness": "链接和URL校验不等于已经看过产品；真正AI识图后才可写入 vision_facts",
+  "manual_review": "可人工覆盖自动文本诊断，但不能伪造SKU或已审图片事实"
+}

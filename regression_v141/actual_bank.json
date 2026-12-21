@@ -1,0 +1,34 @@
+{
+  "imports": [
+    {
+      "file": "UK女士外套词表10.3.xlsx",
+      "import_records": 1512
+    },
+    {
+      "file": "UK秋冬马甲羽绒服外套词表.xlsx",
+      "import_records": 3994
+    },
+    {
+      "query": "christmas",
+      "total": 0,
+      "returned": 0,
+      "next_offset": null,
+      "limit": 40
+    },
+    {
+      "query": "high waisted",
+      "total": 0,
+      "returned": 0,
+      "next_offset": null,
+      "limit": 40
+    },
+    {
+      "query": "gilet",
+      "total": 200,
+      "returned": 40,
+      "next_offset": 40,
+      "limit": 40
+    }
+  ],
+  "bank_count": 5213
+}

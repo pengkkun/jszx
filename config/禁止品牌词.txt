@@ -1,0 +1,11 @@
+# 一行一个禁止出现的品牌/商标词。以下列表是可扩展的示例，并非全部商标名录。
+# 在此添加需要避开的品牌，修改后重启软件。匹配不区分大小写，按词边界检查。
+Nike
+Adidas
+Puma
+The North Face
+Under Armour
+Disney
+Marvel
+Gucci
+Prada

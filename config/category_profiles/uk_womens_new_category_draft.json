@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "profile_id": "uk_womens_new_category_draft",
+  "marketplace": "UK",
+  "locale": "en_GB",
+  "category_name_zh": "待确定：英国站第二服装类目",
+  "product_type_en": "",
+  "status": "draft",
+  "keyword_roles": ["core", "attribute", "longtail", "hot", "traffic", "amazon_suggest"],
+  "vision_fields": [],
+  "title_policy": {
+    "min_chars": null,
+    "max_chars": null,
+    "front_longtails": null,
+    "max_front_chars": null,
+    "ending_role": null,
+    "rule_source": "待用户确认，禁止自动继承卫衣的长度和双长尾结构"
+  },
+  "notes": "填写真实类目、词库、商品和目标后才允许状态由 draft 调整为 ready。",
+  "manual_approval_priority": "future_requirement_not_yet_wired_to_runtime"
+}

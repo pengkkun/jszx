@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "profile_id": "uk_womens_sweatshirt_legacy",
+  "marketplace": "UK",
+  "locale": "en_GB",
+  "category_name_zh": "英国站女卫衣（旧版回归基线）",
+  "product_type_en": "Women's sweatshirt",
+  "status": "legacy_baseline",
+  "keyword_roles": ["core", "attribute", "longtail", "hot", "traffic", "amazon_suggest"],
+  "vision_fields": ["garment_type", "hood", "neckline", "closure", "pockets", "sleeves", "cuffs", "hem", "fit", "colour", "pattern", "surface_texture"],
+  "title_policy": {
+    "min_chars": 180,
+    "max_chars": 195,
+    "front_longtails": 2,
+    "max_front_chars": 75,
+    "ending_role": "core",
+    "rule_source": "用户现有 UK 女卫衣项目目标，非亚马逊通用政策"
+  },
+  "notes": "仅为现有 v0.8.7 的配置提取示例，不替代旧引擎；避免未完成重构时改动生产行为。",
+  "manual_approval_priority": "future_requirement_not_yet_wired_to_runtime"
+}

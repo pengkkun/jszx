@@ -1,0 +1,52 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+
+# ===== 虚拟环境 =====
+.venv/
+venv/
+env/
+
+# ===== IDE / 系统 =====
+.idea/
+.DS_Store
+Thumbs.db
+
+# ===== 测试/类型缓存 =====
+.pytest_cache/
+.coverage
+htmlcov/
+
+# ===== 日志与临时文件 =====
+*.log
+*.tmp
+*.bak
+
+# ===== 本地数据库 / 密钥 / 环境变量 =====
+*.db
+*.sqlite
+*.sqlite3
+.env
+.env.*
+*.key
+*.pem
+
+# ===== 真实经营数据与客户商品资料（不进入代码仓库）=====
+# data 下为真实上架表、商品/图片链接、词库与学习数据；仅保留目录占位
+data/*
+!data/.gitkeep
+WFA*/
+KJW*/
+历史聊天记录/
+
+# 根目录散落的截图与导出表格（tests/fixtures、templates、assets 内的模板保留）
+/企业微信截图_*.png
+/*.xlsx
+/*.xlsm
+/*.xls
+/*.csv

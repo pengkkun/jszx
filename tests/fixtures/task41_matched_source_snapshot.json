@@ -1,0 +1,112 @@
+{
+  "observations": {
+    "neckline": "Round crew neck with ribbed collar band",
+    "closure": "No opening; pull-on style",
+    "fit": "Regular relaxed fit, long sleeves with ribbed cuffs, ribbed hem",
+    "pattern": "All-over Christmas print with red and black buffalo check ground, white reindeer and white Christmas trees, Santa Claus motif, star motif",
+    "sleeves": "Long sleeves ending in ribbed cuffs",
+    "surface": "Smooth knit jersey face on body",
+    "inner": "The inside of the neckline shows a white brushed pile suggesting fleece interior"
+  },
+  "matched_attributes": [
+    {
+      "phrase": "Long-Sleeved",
+      "evidence_quote": "Long sleeves ending in ribbed cuffs",
+      "priority": 1
+    },
+    {
+      "phrase": "Pullover",
+      "evidence_quote": "No opening; pull-on style",
+      "priority": 2
+    },
+    {
+      "phrase": "Casual",
+      "evidence_quote": "sweatshirts for women uk casual crew neck long sleeve tunic tops",
+      "priority": 3
+    },
+    {
+      "phrase": "Winter",
+      "evidence_quote": "Christmas All-Over Print Sweatshirt For Women",
+      "priority": 4
+    },
+    {
+      "phrase": "Warm",
+      "evidence_quote": "The inside of the neckline shows a white brushed pile suggesting fleece interior",
+      "priority": 5
+    },
+    {
+      "phrase": "Fleece",
+      "evidence_quote": "The inside of the neckline shows a white brushed pile suggesting fleece interior",
+      "priority": 6
+    },
+    {
+      "phrase": "High Street",
+      "evidence_quote": "Classic Festival Top Party High Street Activewear",
+      "priority": 7
+    },
+    {
+      "phrase": "Vintage",
+      "evidence_quote": "Vintage Outdoor Sweaters",
+      "priority": 8
+    },
+    {
+      "phrase": "Collar",
+      "evidence_quote": "Round crew neck with ribbed collar band",
+      "priority": 9
+    },
+    {
+      "phrase": "Long",
+      "evidence_quote": "Long sleeves ending in ribbed cuffs",
+      "priority": 10
+    },
+    {
+      "phrase": "Soft",
+      "evidence_quote": "white brushed pile",
+      "priority": 11
+    }
+  ],
+  "visual_attribute_suggestions": [
+    {
+      "phrase": "Christmas All-Over Print",
+      "evidence_quote": "All-over Christmas print with red and black buffalo check ground",
+      "status": "approved",
+      "reason": "引用原句与词根核验通过",
+      "evidence_field": "pattern",
+      "evidence_source": "主图识别"
+    },
+    {
+      "phrase": "Crew Neck",
+      "evidence_quote": "Round crew neck with ribbed collar band",
+      "status": "approved",
+      "reason": "引用原句与词根核验通过",
+      "evidence_field": "neckline",
+      "evidence_source": "主图识别"
+    },
+    {
+      "phrase": "Ribbed Cuffs and Hem",
+      "evidence_quote": "long sleeves with ribbed cuffs, ribbed hem",
+      "status": "approved",
+      "reason": "引用原句与词根核验通过",
+      "evidence_field": "fit",
+      "evidence_source": "主图识别"
+    },
+    {
+      "phrase": "Reindeer and Tree Motif",
+      "evidence_quote": "white reindeer and white Christmas trees",
+      "status": "approved",
+      "reason": "引用原句与词根核验通过",
+      "evidence_field": "pattern",
+      "evidence_source": "主图识别"
+    }
+  ],
+  "visual_core_suggestions": [
+    {
+      "phrase": "Christmas Sweatshirt",
+      "evidence_quote": "All-over Christmas print with red and black buffalo check ground",
+      "status": "approved",
+      "reason": "引用原句与词根核验通过",
+      "evidence_field": "pattern",
+      "evidence_source": "主图识别"
+    }
+  ]
+}

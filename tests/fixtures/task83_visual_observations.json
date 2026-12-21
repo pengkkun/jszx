@@ -1,0 +1,49 @@
+{
+  "source": "Task83 saved AI observation summary only; actual images not independently inspected",
+  "records": {
+    "HBJ231114506": {
+      "garment_type": "fleece jacket",
+      "outerwear_style": "casual hooded fleece jacket with colour-blocked design",
+      "construction": "front zip with attached hood and rib-knit cuffs and hem",
+      "sleeves": "long sleeves with rib-knit cuffs",
+      "hood": "attached hood with white pile trim and drawcords",
+      "closure": "full-length front zipper",
+      "pockets": "side pockets",
+      "collar": "hooded neckline with no separate collar",
+      "fit": "relaxed loose fit",
+      "surface": "plush fleece pile outer surface",
+      "fabric_appearance": "thick, fluffy fleece-like pile",
+      "quilting": "none visible",
+      "pattern": "horizontal colour-blocked stripes",
+      "scene": "studio product photography"
+    },
+    "HZL260811501": {
+      "garment_type": "fleece jacket",
+      "outerwear_style": "casual fleece zip-up jacket",
+      "construction": "set-in sleeves with front and back vertical seam lines; elasticized cuffs and hem",
+      "sleeves": "long sleeves with elasticized cuffs",
+      "hood": "absent",
+      "closure": "full-length front zipper",
+      "pockets": "two side welt pockets",
+      "collar": "stand collar",
+      "length": "hip length",
+      "fit": "relaxed straight fit",
+      "surface": "nubby, textured fleece pile",
+      "fabric_appearance": "matte, thick pile fleece",
+      "quilting": "absent",
+      "pattern": "solid",
+      "scene": "product cutout on white background; flat lay collage"
+    },
+    "HAW260806502": {
+      "garment_type": "jacket",
+      "construction": "front zipper with attached hood and patch pockets",
+      "sleeves": "long sleeves",
+      "hood": "attached hood",
+      "closure": "full front zipper",
+      "pockets": "two front patch pockets",
+      "length": "mid-thigh",
+      "surface": "raised textured pile-like surface",
+      "scene": "outdoor street setting"
+    }
+  }
+}

@@ -1,0 +1,453 @@
+"""Parent queue: one 180–195-char title per parent; variants reuse it."""
+from concurrent.futures import ThreadPoolExecutor,as_completed
+from threading import Event, Lock
+from PySide6.QtCore import QThread,Signal
+from . import RELEASE_VERSION, TITLE_CONTRACT_REVISION
+from .families import family_groups,common_facts
+from .ai_title_v065 import TitleDraftError
+from .ai_title_v073 import generate_listing_v073
+from .category_scope import scope_product
+from .category_engine_v091 import PYJAMAS_CATEGORY,is_sleepwear_product,sleepwear_bank_from_catalogue
+from .winter_category_v101 import CATEGORIES as WINTER_CATEGORIES, bank_from_catalogue
+from .keyword_library_v102 import WINTER_CATEGORY
+from .outerwear_policy_v123 import CATEGORY as OUTERWEAR_CATEGORY
+from .title_v073 import COPY_MODE_V073 as COPY_MODE, VERSION_V087 as WRITER_VERSION, too_similar
+from .llm import AIBalanceError, reset_balance_block
+from .title_global_v093 import TITLE_MIN, TITLE_MAX, length_issues
+from .title_policy_v133 import final_result_issues
+from .title_v063 import COPY_MODE_V063  # legacy drafts remain readable
+from .testlog_v078 import track_task, event as test_event, log_path
+
+# Short-pair engine switch: 'v150' = closed-envelope vision tags + local
+# controlled composition (model only emits tags, local bank slots assemble);
+# 'v142' = legacy model-chosen phrases. Kimi hosted backend still routes to v142.
+SHORT_PAIR_ENGINE = 'v150'
+
+class GenerateWorker(QThread):
+    progress=Signal(int,int,int,str)
+    log=Signal(str)
+    ended=Signal(int,str)
+
+    def __init__(self,store,task_id,skus,config,force=False,parent=None,
+                 selected_categories=None,fallback_locale='en_GB',selected_library_ids=None,
+                 mode='long',backend='deepseek',kimi_cfg=None,use_xiyou_system=True):
+        super().__init__(parent)
+        self.store=store;self.task_id=task_id;self.skus=list(dict.fromkeys(skus))
+        self.config=config;self.force=force
+        self.selected_categories=list(selected_categories or [])
+        self.fallback_locale=fallback_locale
+        self.selected_library_ids=list(selected_library_ids or [])
+        # 系统词库（来源：西柚洞察）开关；默认开启，与历史无条件合并行为一致。
+        self.use_xiyou_system=bool(use_xiyou_system)
+        self._xiyou_bank_cache={}
+        self._xiyou_ttl_notified=set()
+        self.mode=mode  # 'long' (180–195 title) or 'short_pair' (65–75 + 120–125)
+        self.backend=backend  # 'deepseek' compatible direct call or 'kimi' hosted agent
+        self.kimi_cfg=kimi_cfg
+        self.families=family_groups(store.products())
+        self.resumable=Event();self.resumable.set();self.cancelled=Event();self.quota_exhausted=Event()
+        self._title_lock=Lock();self._reserved_titles={}
+
+
+    def pause(self):
+        self.resumable.clear();self.store.set_task_status(self.task_id,'暂停')
+
+    def resume(self):
+        self.resumable.set();self.store.set_task_status(self.task_id,'运行中')
+
+    def cancel(self):
+        self.cancelled.set();self.resumable.set()
+
+    def process_one(self,sku,kw_rows):
+        with track_task(self.task_id,sku):
+            test_event('task_start',writer_rule_version=WRITER_VERSION,
+                       release=RELEASE_VERSION,image_attribute_audit_enabled=True)
+            try:
+                status,detail=self._process_one(sku,kw_rows)
+            except Exception as exc:
+                test_event('result',status='失败',detail=str(exc)[:700],
+                           exception_type=type(exc).__name__)
+                raise
+            if status=='完成':
+                saved=self.store.draft(sku) or {}
+                saved_assigned=saved.get('assigned') or {}
+                is_short_pair=str(saved_assigned.get('writer_rule_version','')).startswith(('v142','v150'))
+                if is_short_pair:
+                    fresh=[]  # short-pair drafts use their own 65–75/120–125 audit, not the 180–195 contract
+                else:
+                    fresh=final_result_issues(saved.get('title',''),saved_assigned,
+                        [] if saved.get('approved') else saved.get('issues') or [])
+                blocking=[x for x in fresh if str(x).startswith('错误：')]
+                if blocking:
+                    status,detail='失败','统一终审未通过：'+blocking[0]
+            test_event('result',status=status,detail=detail)
+            return status,detail
+
+    def _process_one(self,sku,kw_rows):
+        self.resumable.wait()
+        if self.cancelled.is_set():return '跳过',('API余额不足，未继续调用' if self.quota_exhausted.is_set() else '任务已停止')
+        members=self.families.get(sku,[])
+        if not members:return '失败','找不到主体及关联变体商品'
+        # All categories share the same product/keyword/batch UI. The batch-selected
+        # category selects the policy; a pyjama must never be run as a sweatshirt.
+        group=common_facts(members,sku)
+        group,scoped_bank=scope_product(group,kw_rows,self.selected_categories,self.fallback_locale)
+        from .learning_memory_v135 import active_memory
+        with active_memory(self.store,group['selected_keyword_category'],
+                           group.get('attributes',{}).get('site_locale','en_GB'),sku):
+            return self._process_scoped(sku,members,group,scoped_bank,kw_rows)
+
+    def _process_scoped(self,sku,members,group,scoped_bank,kw_rows):
+        if self.mode=='short_pair':
+            return self._process_short_pair(sku,members,group,scoped_bank)
+        if group['selected_keyword_category']==PYJAMAS_CATEGORY:
+            return self._process_pyjamas(sku,members,scoped_bank)
+        if group['selected_keyword_category']==OUTERWEAR_CATEGORY:
+            return self._process_outerwear(sku,members,scoped_bank)
+        if group['selected_keyword_category'] in WINTER_CATEGORIES or group['selected_keyword_category']==WINTER_CATEGORY:
+            return self._process_winter(sku,members,scoped_bank,group['selected_keyword_category'])
+        existing=self.store.draft(sku)
+        if existing and existing['approved'] and existing.get('assigned',{}).get('copy_mode') == COPY_MODE and existing.get('assigned',{}).get('writer_rule_version') == WRITER_VERSION and not self.force:
+            return '完成','保留主体商品已审核结果（变体共用）'
+        self.store.set_item(self.task_id,sku,'运行中')
+        group=common_facts(members,sku)
+        group,bank=scope_product(group,kw_rows,self.selected_categories,self.fallback_locale)
+        from .title_v063 import banks_by_role
+        bank_roles=banks_by_role(bank)
+        test_event('bank_scope',catalogue_rows=len(bank),category=group.get('selected_keyword_category'),
+                   attributes=len(bank_roles['attribute']),cores=len(bank_roles['core']),
+                   longtails=len(bank_roles['longtails']),main_image_count=min(1,len(group.get('images') or [])))
+        self.log.emit(f'{sku}：已读取当前品类词库 {len(bank)} 条；长尾 {len(bank_roles["longtails"])} / 属性 {len(bank_roles["attribute"])} / 核心词 {len(bank_roles["core"])}；送AI识图 {min(1,len(group.get("images") or []))} 张（代表图SKU：{group.get("image_representative_sku") or sku}）。AI识图并匹配词库，亦可提出有主图证据的新增属性/商品词；标题由软件审核后组合。')
+        others=self.store.drafts()
+        existing=next((x for x in others if x.get('sku')==sku),None)
+        locale=group.get('attributes',{}).get('site_locale','en_GB')
+        examples=self.store.examples(group.get('category',''),locale,3)
+        try:
+            title,_,assigned,issues=generate_listing_v073(self.config,group,bank,others,examples,store=self.store,v081=True,v082=True,v083=True,v084=True,v085=True,v086=True,v087=True)
+        except AIBalanceError as exc:
+            self.quota_exhausted.set();self.cancelled.set()
+            return '失败', str(exc)
+        except TitleDraftError as exc:
+            c=exc.candidate
+            test_event('draft_failure',title=c.get('title',''),
+                       title_characters=len(c.get('title','')),
+                       issues=(c.get('issues') or [])[:12],
+                       diagnostics=(c.get('assigned') or {}).get('bank_diagnostics') or {},
+                       reason=str(exc)[:550])
+            # A short/overlong candidate must not reserve a title or overwrite
+            # an existing draft. Report the actual catalogue match counts.
+            if length_issues(c.get('title','')) or c.get('title','')!=' '.join(str(c.get('title','')).split()):
+                a=c.get('assigned') or {};d=a.get('bank_diagnostics') or {}
+                return '失败',(f'AI已完成图片识别和词库匹配，但软件组合仅 {len(c.get("title", ""))} 字符，目标{TITLE_MIN}–{TITLE_MAX}；'
+                    f'属性目录 {d.get("attribute_catalog",0)} / 匹配属性 {d.get("matched_attributes",0)}；'
+                    f'核心词目录 {d.get("core_catalog",0)} / 匹配核心词 {d.get("matched_core_terms",0)}；'
+                    f'补充长尾匹配 {d.get("matched_supporting_longtails",0)}；'
+                    f'补充匹配轮次 {d.get("supplemental_match_passes",0)}。'
+                    f'具体诊断：{str(exc)}；未覆盖已有标题。')
+            with self._title_lock:
+                conflicting=next((other for other,t in self._reserved_titles.items()
+                                  if other!=sku and too_similar(t,c.get('title',''))),None)
+                # A REJECTED draft must never reserve the title and poison subsequent SKUs.
+            if conflicting:
+                return '失败',f'与主体 {conflicting} 标题相同或高度近似，未保存重复文案'
+            if existing and existing.get('approved'):
+                return '失败','本次AI标题未通过来源/质量审核；已保留此前人工确认的标题，未覆盖它'
+            c['assigned']['selected_keyword_category']=group['selected_keyword_category']
+            c['assigned']['selected_site_locale']=locale
+            c['assigned']['title_contract_revision']=TITLE_CONTRACT_REVISION
+            c['assigned']['release_version']=RELEASE_VERSION
+            self.store.save_draft(sku,c['title'],[],c['assigned'],c['issues'],approved=False)
+            return '失败',str(exc)
+        issues=final_result_issues(title,assigned,issues)
+        if length_issues(title) or title!=' '.join(str(title or '').split()):
+            test_event('title_v133_rejected',title_characters=len(title or ''),issues=issues,category=group.get('selected_keyword_category'))
+            return '失败','字符数或空格格式未通过统一终审；保留已有标题；'+issues[0]
+        hard=[x for x in issues if x.startswith('错误：')]
+        if hard:
+            # Never reserve or overwrite a human-approved draft on any failure.
+            if existing and existing.get('approved'):
+                return '失败','本次标题存在审核错误；保留此前人工确认的标题'
+            assigned['selected_keyword_category']=group['selected_keyword_category']
+            assigned['selected_site_locale']=locale
+            assigned['title_contract_revision']=TITLE_CONTRACT_REVISION
+            assigned['release_version']=RELEASE_VERSION
+            self.store.save_draft(sku,title,[],assigned,issues,approved=False)
+            return '失败',f'草稿保留但有 {len(hard)} 项硬规则错误，禁止导出'
+        with self._title_lock:
+            conflicting=next((other for other,t in self._reserved_titles.items()
+                              if other!=sku and too_similar(t,title)),None)
+            if not conflicting:self._reserved_titles[sku]=title
+        if conflicting:
+            return '失败',f'标题与主体 {conflicting} 高度相似；拒绝覆盖，请核实商品区别'
+        assigned['selected_keyword_category']=group['selected_keyword_category']
+        assigned['selected_site_locale']=locale
+        assigned['title_contract_revision']=TITLE_CONTRACT_REVISION
+        assigned['release_version']=RELEASE_VERSION
+        self.store.save_draft(sku,title,[],assigned,issues,approved=False)
+        return '完成',f'主体及 {len(members)-1} 个变体共用文案；{len(issues)} 项人工确认提醒'
+
+    def _process_short_pair(self,sku,members,group,scoped_bank):
+        """v150 tag-controlled local compose (or v142 legacy), into the review loop."""
+        old=self.store.draft(sku)
+        if old and old.get('approved') and not self.force:
+            return '完成','保留已确认的主体短标题亮点（变体共用）'
+        self.store.set_item(self.task_id,sku,'运行中')
+        use_v150 = SHORT_PAIR_ENGINE == 'v150' and self.backend != 'kimi'
+        if use_v150:
+            from .short_pair_v150 import run_tagged_pair
+            bank = scoped_bank
+            xy_note = ''
+            cat = group.get('selected_keyword_category')
+            if self.use_xiyou_system and cat:
+                try:
+                    # 系统词库（来源：西柚洞察）：按类目开关合并，同词提权并保留来源。
+                    from .xiyou_system import (system_enabled, system_bank_rows,
+                                               merge_system_bank, kv_status)
+                    if system_enabled(self.store, cat):
+                        if cat not in self._xiyou_bank_cache:
+                            self._xiyou_bank_cache[cat] = system_bank_rows(self.store, cat)
+                        xy_rows = self._xiyou_bank_cache[cat]
+                        bank = merge_system_bank(scoped_bank, xy_rows)
+                        st = kv_status(self.store, cat)
+                        if st['status'] == 'expired' and cat not in self._xiyou_ttl_notified:
+                            self._xiyou_ttl_notified.add(cat)
+                            xy_note = (f'；西柚系统词库已过期 {-st["days_left"]} 天，'
+                                       '建议在选词界面重新找词（本次沿用存量词）')
+                        elif st['status'] == 'never_synced' and not xy_rows:
+                            xy_note = '；西柚系统词库尚未找词，可在选词界面点“立即找词”'
+                except Exception:
+                    bank = scoped_bank
+            self.log.emit(f'{sku}：短标题亮点 v150 标签受控组装（后端 {self.backend}），词库 {len(bank)} 条（含西柚系统词库）{xy_note}；仅发送 1 张主图；本地检索槽位并确定性组装。')
+            try:
+                rep=run_tagged_pair(self.config,group,bank,backend=self.backend,
+                                    store=self.store)
+            except AIBalanceError as exc:
+                self.quota_exhausted.set();self.cancelled.set()
+                return '失败',str(exc)
+            except Exception as exc:
+                return '失败',f'短标题亮点生成失败：{str(exc)[:300]}'
+        else:
+            from .short_pair_v142 import run_short_pair
+            self.log.emit(f'{sku}：短标题亮点（后端 {self.backend}），词库 {len(scoped_bank)} 条；仅发送 1 张主图；本地预筛候选，单次出稿。')
+            try:
+                rep=run_short_pair(self.config,group,scoped_bank,backend=self.backend,
+                                   store=self.store,kimi_cfg=self.kimi_cfg)
+            except AIBalanceError as exc:
+                self.quota_exhausted.set();self.cancelled.set()
+                return '失败',str(exc)
+            except Exception as exc:
+                return '失败',f'短标题亮点生成失败：{str(exc)[:300]}'
+        res=rep.get('result') or {}
+        assigned=rep.get('assigned') or {}
+        issues=list(res.get('issues') or [])
+        title=res.get('title','') or ''
+        highlight=res.get('highlight','') or ''
+        if old and old.get('approved'):
+            return '失败','已确认短标题亮点不会被新生成结果覆盖'
+        if not title.strip() or not highlight.strip():
+            # 模型未产出标题/亮点：不落空壳草稿，避免审核列表出现无内容条目，也不覆盖旧草稿。
+            return '失败','短标题亮点未生成：模型未返回标题或亮点（云端未出稿或输出解析失败），本次未保存草稿'
+        self.store.save_draft(sku,title,[highlight],assigned,issues,approved=False)
+        if res.get('mechanical_pass'):
+            return '完成',f'主体及 {len(members)-1} 个变体共用短标题亮点；{len(issues)} 项人工确认提醒'
+        return '失败','短标题亮点未通过基础审核：'+('；'.join(issues[:3]) or '无具体诊断')
+
+
+    def _process_outerwear(self,sku,members,scoped_bank):
+        """Existing task/parent grouping, independent outerwear source + photo review."""
+        from .outerwear_sources_v123 import bank_from_catalogue
+        from .outerwear_v123 import generate_outerwear_listing
+        old=self.store.draft(sku)
+        if old and old.get('approved') and not self.force:
+            return '完成','保留已确认的主体标题（变体共用）'
+        group=common_facts(members,sku)
+        group['family_members']=members
+        group['attributes']=dict(group.get('attributes') or {})
+        group['attributes']['site_locale']='en_GB'
+        bank=bank_from_catalogue(scoped_bank)
+        if not bank:return '失败','UK女士外套没有选中的有效关键词，需在原关键词页导入两份外套词表'
+        if not (group.get('image_candidates') or group.get('images')):
+            return '失败','没有当前SKU可用的商品图片链接；不能从旧标题推断外套款式'
+        self.store.set_item(self.task_id,sku,'运行中')
+        self.log.emit(f'{sku}：UK女士外套 {RELEASE_VERSION}，词库 {len(bank)} 条；'
+                      '同一代表SKU最多三图且允许部分图片失败；优先原生属性/长尾提取，双长尾＋标准循环。')
+        title,assigned,issues=generate_outerwear_listing(self.config,group,bank)
+        assigned['family_skus']=[m.get('sku') for m in members if m.get('sku')]
+        assigned['image_representative_sku']=group.get('image_representative_sku') or sku
+        assigned['title_contract_revision']=TITLE_CONTRACT_REVISION
+        assigned['release_version']=RELEASE_VERSION
+        if old and old.get('approved'):
+            return '失败','已确认标题不会被新生成结果覆盖'
+        if not title:
+            diagnosis=(assigned.get('composition_diagnostics') or {}).get('reason','未知生成失败')
+            test_event('outerwear_title_failure',sku=sku,reason=diagnosis)
+            return '失败','外套搜索无合规标题：'+diagnosis
+        issues=final_result_issues(title,assigned,issues)
+        if length_issues(title) or title!=' '.join(str(title or '').split()):
+            test_event('title_v133_rejected',title_characters=len(title or ''),issues=issues,category=OUTERWEAR_CATEGORY)
+            return '失败','外套标题长度或空格未通过；未覆盖已有标题：'+issues[0]
+        self.store.save_draft(sku,title,[],assigned,issues,approved=False)
+        errors=[x for x in issues if str(x).startswith('错误：')]
+        if errors:return '失败',f'已保存未通过审核的外套草稿；{len(errors)}项结构或事实错误：{errors[0]}'
+        return '完成',f'外套主体及{len(members)-1}个变体共用标题；{len(title)}字符；独立审核通过'
+
+    def _process_winter(self,sku,members,scoped_bank,category):
+        """Existing batch page and family grouping, three separate trousers policies."""
+        from .winter_bottoms_v101 import generate_winter_listing
+        current=self.store.draft(sku)
+        if current and current.get('approved') and not self.force:
+            return '完成','保留原已人工确认的标题'
+        group=common_facts(members,sku)
+        # Only the UK thermal-bottoms task uses three photos. The shared
+        # common_facts() still returns ONE main image for every other category.
+        if category==WINTER_CATEGORY:
+            from .winter_image_policy_v104 import winter_three_images
+            photo_selection=winter_three_images(members,group.get('image_representative_sku') or sku)
+            group['images']=photo_selection['images']
+            group['image_candidates']=photo_selection['candidate_urls']
+            group['image_representative_sku']=photo_selection['representative_sku']
+            group['image_selection']=photo_selection
+        group['family_members']=members
+        group['attributes']=dict(group.get('attributes') or {})
+        group['attributes']['site_locale']='en_GB'
+        if not (group.get('image_candidates') or group.get('images')):
+            return '失败','该主体未提供任何同款商品图片链接，无法完成真实视觉识别' 
+        bank=bank_from_catalogue(scoped_bank,category)
+        if not bank:
+            return '失败',f'{category} 没有有效词库记录，请在原关键词库导入保暖裤新旧词表'
+        self.store.set_item(self.task_id,sku,'运行中')
+        self.log.emit(f'{sku}：{category} {RELEASE_VERSION}；{len(bank)}条当前类目词库候选；'
+                      f'同一SKU最多尝试3张图片（{group["image_representative_sku"]}，允许成功1-2张继续）；' +
+                      ('保暖类目语义已绑定；' if category==WINTER_CATEGORY else '') +
+                      '标题必须180–195字符且以核心词结尾。')
+        if category==WINTER_CATEGORY:
+            test_event('winter_three_image_selection',category=category,sku=sku,
+                       representative_sku=group['image_representative_sku'],
+                       images_count=len(group['images']),images=group['images'],
+                       fallback_links=group.get('image_candidates',[]),target_count=3)
+        title,assigned,issues=generate_winter_listing(self.config,group,bank,category)
+        assigned['family_skus']=[m.get('sku') for m in members if m.get('sku')]
+        assigned['image_representative_sku']=group.get('image_representative_sku') or sku
+        if current and current.get('approved'):
+            return '失败','本次结果不覆盖原人工确认标题'
+        assigned['title_contract_revision']=TITLE_CONTRACT_REVISION
+        assigned['release_version']=RELEASE_VERSION
+        issues=final_result_issues(title,assigned,issues)
+        if length_issues(title) or title!=' '.join(str(title or '').split()):
+            test_event('title_v133_rejected',title_characters=len(title or ''),issues=issues,category=category,diagnostics=assigned.get('composition_diagnostics') or {})
+            return '失败','未生成长度合规标题；未覆盖已有标题：'+issues[0]
+        self.store.save_draft(sku,title,[],assigned,issues,approved=False)
+        diagnostics=assigned.get('composition_diagnostics') or {}
+        test_event('winter_bottoms_composition',category=category,chars=len(title),
+          verified_visual_signatures=[x.get('signature_key') for x in assigned.get('verified_visual_signatures') or []],
+          keyword_bank=len(bank),category_review_required=assigned.get('category_review_required'),
+          compared_compositions=diagnostics.get('evaluated_compositions',0),
+          candidate_pairs=diagnostics.get('scored_longtail_pairs',0),
+          selected_tails=[x.get('phrase') for x in
+              (assigned.get('selected_composition') or {}).get('tails',[])],
+          attribute_source_counts=(assigned.get('selected_composition') or {}).get('attribute_source_counts',{}),
+          attribute_bank_scan=diagnostics.get('attribute_sources',{}),
+          inspection_images_sent=assigned.get('inspection_image_count'),
+          inspection_failed_links=assigned.get('inspection_failed_links') or [],
+          issues=issues[:12])
+        errors=[x for x in issues if str(x).startswith('错误：')]
+        if errors:
+            return '失败',f'已保存可复核草稿（{len(title)}字符）；{len(errors)}项校验未通过：'+errors[0]
+        return '完成',f'主体及{len(members)-1}个子SKU共用标题；{len(title)}字符；来源/双长尾/图片证据通过'
+
+    def _process_pyjamas(self,sku,members,scoped_bank):
+        from .sleepwear_v089 import VERSION,generate_pyjamas_listing
+        current=self.store.draft(sku)
+        if current and current.get('approved') and not self.force:
+            return '完成','保留既有人工确认的睡衣标题'
+        group=common_facts(members,sku)
+        # The user explicitly selected the sleepwear keyword category in the
+        # batch scope. Keep that selection; the visual policy may require manual
+        # category review, but must not silently override the user's choice.
+        # The first real child SKU image is selected by the shared family layer.
+        group['family_members']=members
+        group['attributes']=dict(group.get('attributes') or {})
+        group['attributes']['site_locale']='en_GB'
+        if not group.get('images'):return '失败','该主体没有主图，无法做真实视觉分析'
+        bank=sleepwear_bank_from_catalogue(scoped_bank)
+        if not bank:return '失败','睡衣品类词库为空，请从原关键词库页面导入睡衣词表'
+        self.log.emit(f'{sku}：UK女士睡衣规则 {RELEASE_VERSION}，当前品类词库 {len(bank)} 条；'
+                      '从现有商品管理关联主图，图片核验后生成自然英文标题。')
+        self.store.set_item(self.task_id,sku,'运行中')
+        title,assigned,issues=generate_pyjamas_listing(self.config,group,bank,self.store.drafts())
+        assigned['family_skus']=[m.get('sku') for m in members if m.get('sku')]
+        assigned['image_representative_sku']=group.get('image_representative_sku') or sku
+        if current and current.get('approved'):
+            return '失败','新生成标题不会覆盖已有人工确认的文案'
+        assigned['title_contract_revision']=TITLE_CONTRACT_REVISION
+        assigned['release_version']=RELEASE_VERSION
+        issues=final_result_issues(title,assigned,issues)
+        if not length_issues(title) and title==' '.join(str(title or '').split()):
+            self.store.save_draft(sku,title,[],assigned,issues,approved=False)
+        count=sum(str(x).startswith('错误：') for x in issues)
+        audit=assigned.get('v095_pair_pool_audit') or {}
+        diag=assigned.get('v095_composition_diagnostics') or {}
+        test_event('sleepwear_composition',title_characters=len(title),
+                   holiday_signal=audit.get('holiday_signal'),
+                   theme_signal=audit.get('product_theme_signal'),
+                   factual_rescue=diag.get('v097_factual_rescue_failure'),
+                   category_review_required=assigned.get('v098_category_review_required',False),
+                   paired_candidates=audit.get('pair_pool_scored'),
+                   compared_pairs=diag.get('pairs_tested'),
+                   valid_candidates=diag.get('valid_candidates',0),
+                   selected_tails=assigned.get('v095_selected_primary_tails'),
+                   failure_reason=diag.get('reason'),
+                   draft_only=bool(assigned.get('v095_unfinished')),
+                   factual_copy_options=(assigned.get('v097_fact_copy_diagnostics') or {}).get('valid_options'),
+                   title_mode=('verified_photo_details' if assigned.get('v097_fact_plan') else 'sourced_double_longtail'),
+                   selected_title=title,issues=issues,slot_groups=assigned.get('v095_slot_groups'),
+                   independent_rejections=diag.get('independent_rejections'),search_budget_exhausted=diag.get('search_budget_exhausted'))
+        self.log.emit(f'{sku}：照片核实两件套={audit.get("two_piece_verified",False)}；'
+                      f'节日主题={audit.get("holiday_signal",{}).get("verified",[])}；'
+                      f'商品热点={audit.get("product_theme_signal",{}).get("verified",[])}；'
+                      f'合格候选双长尾={audit.get("pair_pool_scored",0)}组；'
+                      f'实测组合={diag.get("pairs_tested",0)}组；'
+                      f'同义重复过滤={diag.get("semantic_rejections",0)}次；'
+                      f'最终两条长尾={assigned.get("v095_selected_primary_tails",[])}')
+        if count:
+            if length_issues(title) or title!=' '.join(str(title or '').split()):
+                return '失败','未找到180–195字符合规标题，已记录诊断且未覆盖原稿：'+(issues[0] if issues else '搜索失败')
+            # An accurate 180-195-character factual draft awaiting garment-
+            # category confirmation is not a short/invalid-cycle failure.
+            # Keep the non-success status until a human verifies the category,
+            # but explain the *actual* blocker instead of blaming keywords.
+            non_category_errors=[x for x in issues if str(x).startswith('错误：') and
+                '图片仅证实宽泛家居服' not in str(x)]
+            if assigned.get('v098_category_review_required') and not non_category_errors:
+                return '失败',(f'已保存{len(title)}字符完整待核查草稿；标题词句已通过自动校验，'
+                    '但AI只能确认家居服，不能自动确认睡衣；请人工核对实际类目，'
+                    '确认后再审核标题。未冒充自动生成成功。')
+            reason=str(diag.get('reason') or '')
+            return '失败',(f'已保留可人工修改的草稿（{len(title)}字符），尚不符合180–195字符/循环要求；'
+                         f'实际比较 {diag.get("pairs_tested",0)} 组双长尾，原因：{reason}；'
+                         f'请在文案审核中查看草稿与诊断；不会覆盖已人工确认的标题。')
+        return '完成',f'标题 {len(title)} 字符；需人工审核；错误 0 项；提醒 {len(issues)} 项'
+
+    def run(self):
+        total=len(self.skus);finished=failed=0
+        reset_balance_block(self.config)  # a new user-initiated batch may follow a top-up
+        kw_rows=(self.store.keywords_from_libraries(self.selected_library_ids,self.selected_categories[0])
+                 if self.selected_library_ids else self.store.keywords())
+        self.log.emit(f'任务 #{self.task_id}：{total} 组主体商品；选用{len(self.selected_library_ids)}份源词库；并发 {self.config.concurrency}；每组独立生成并校验（不按变体重复生成）')
+        try:
+            with ThreadPoolExecutor(max_workers=max(1,min(self.config.concurrency,10))) as pool:
+                futures={pool.submit(self.process_one,sku,kw_rows):sku for sku in self.skus}
+                for f in as_completed(futures):
+                    sku=futures[f]
+                    try: status,detail=f.result()
+                    except Exception as exc: status,detail='失败',str(exc)
+                    if status=='失败':failed+=1
+                    if status=='跳过':detail='余额不足，已跳过未开始的商品' if self.quota_exhausted.is_set() else '任务已中止'
+                    self.store.set_item(self.task_id,sku,status,detail if status!='完成' else '')
+                    finished+=1
+                    self.progress.emit(finished,total,failed,f'{sku}：{detail}')
+            status='余额不足已停止' if self.quota_exhausted.is_set() else ('已停止' if self.cancelled.is_set() else ('部分失败' if failed else '已完成'))
+            self.store.set_task_status(self.task_id,status);self.ended.emit(self.task_id,status)
+        except Exception as exc:
+            self.store.set_task_status(self.task_id,'异常终止')
+            self.ended.emit(self.task_id,'异常终止：'+str(exc))

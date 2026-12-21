@@ -1,0 +1,21 @@
+........................................................................ [ 94%]
+.F..                                                                     [100%]
+=================================== FAILURES ===================================
+_________ test_task83_failed_subject_finds_valid_cycle_in_rebuilt_bank _________
+
+    def test_task83_failed_subject_finds_valid_cycle_in_rebuilt_bank():
+        # This is the project-supplied 5,792-row library, NOT the 4,731-row
+        # snapshot used by the customer's production task. No new image calls.
+        records=json.loads(LOG.read_text(encoding='utf8'))['records']
+        raw=values(**records['HAW260806502'])
+        title,diag=compose_outerwear(bank(),raw,{'variant_count':30},max_seconds=17)
+        assert title, diag.get('reason')
+        assert 180<=len(title)<=195
+>       assert diag['pairs_started']>0 and diag['pairs_started']<=diag['scheduled_pair_count']
+               ^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'pairs_started'
+
+tests/test_v131_task83_claims_and_cycles.py:76: KeyError
+=========================== short test summary info ============================
+FAILED tests/test_v131_task83_claims_and_cycles.py::test_task83_failed_subject_finds_valid_cycle_in_rebuilt_bank - KeyError: 'pairs_started'
+1 failed, 75 passed in 15.31s

@@ -1,0 +1,59 @@
+[
+  {
+    "sku": "NYJ11.10-FBI230818504",
+    "observed_fields": {
+      "garment_type": "gilet/waistcoat",
+      "outerwear_style": "casual fleece gilet",
+      "construction": "sleeveless front-zip vest with hem band",
+      "sleeves": "sleeveless",
+      "hood": "no hood",
+      "closure": "full front zipper",
+      "pockets": "front side pockets",
+      "collar": "stand-up collar",
+      "length": "hip length",
+      "surface": "plush fleece pile",
+      "fabric_appearance": "soft textured fleece-like fabric",
+      "quilting": "no quilting visible",
+      "pattern": "large black, white, and grey check",
+      "scene": "studio/product presentation"
+    }
+  },
+  {
+    "sku": "NYJ11.10-CBK210831712",
+    "observed_fields": {
+      "garment_type": "jacket",
+      "outerwear_style": "teddy/fleece-style casual jacket",
+      "construction": "front panels with wide lapels and double-breasted button placement",
+      "sleeves": "long sleeves",
+      "hood": "absent",
+      "pockets": "side pockets",
+      "collar": "wide lapel collar",
+      "length": "hip to upper-thigh length",
+      "fit": "loose/relaxed",
+      "surface": "textured curly pile",
+      "fabric_appearance": "thick, soft pile outer appearance",
+      "quilting": "absent",
+      "pattern": "solid/textured self-pattern",
+      "scene": "studio product/model display"
+    }
+  },
+  {
+    "sku": "NYJ11.10-CAD240918502",
+    "observed_fields": {
+      "garment_type": "fleece jacket",
+      "outerwear_style": "casual fleece zip-up jacket",
+      "construction": "long-sleeve front-zip jacket with set-in sleeves and elasticized cuffs and hem",
+      "sleeves": "long sleeves with elasticized cuffs",
+      "hood": "none",
+      "closure": "full front zipper",
+      "pockets": "two front side pockets",
+      "collar": "stand-up collar",
+      "length": "hip length",
+      "surface": "soft, shaggy pile fleece texture",
+      "fabric_appearance": "outer fleece pile",
+      "quilting": "none visible",
+      "pattern": "solid",
+      "scene": "studio product and model shots"
+    }
+  }
+]

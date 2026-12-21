@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "version": "0.10.0-phase1",
+  "mode": "shared_opt_in_library_not_yet_in_live_generation",
+  "source_priority": [
+    "user_declared_category",
+    "verified_supplier_fields",
+    "verified_visual_observation",
+    "seller_title_hint_only",
+    "keyword_suggestions_only"
+  ],
+  "global_title_chars": {
+    "min": 180,
+    "max": 195,
+    "inherit_from": "config/rules/title_global.json"
+  },
+  "derivation": {
+    "allowed": "删除独立且未证实、无关的属性片段，并留下出处",
+    "forbidden": "不能删除产品类名或否定词使原句反义；不可修改品牌商标、套装件数或售卖pack含义",
+    "provenance_keys": [
+      "original",
+      "source_ref",
+      "derived",
+      "deleted",
+      "retained_confirmed",
+      "audit_sha256"
+    ],
+    "public_contract": "app/keyword_phrase_derivation_v100.py:derive_keyword_phrase"
+  },
+  "category_assignment": {
+    "manual_user_selection_is_known_category": true,
+    "conflict_images_require_review": true,
+    "module": "app/category_assignment_v100.py"
+  },
+  "product_types": {
+    "thermal_trousers": "不可将所有裤子当紧身裤/连裤袜",
+    "leggings": "footless或长及脚踝裤装，不应反推成footed tights",
+    "tights": "英国站tights连脚裤袜，与leggings区分；足部结构不能凭裤腿照片推断"
+  },
+  "activated_in_gui": false,
+  "requires_stage2": true
+}

@@ -1,0 +1,78 @@
+[
+  {
+    "file": "UK女士外套词表10.3.xlsx",
+    "entries": 1512,
+    "unique_terms": 1275,
+    "sha256": "676c8cf1b355eb185e1e59229a3e0f8e38a16ade423bd628836f8800009a5458"
+  },
+  {
+    "file": "UK秋冬马甲羽绒服外套词表.xlsx",
+    "entries": 3994,
+    "unique_terms": 2616,
+    "sha256": "cdc341b85a96fc32da4f3c9bad412d5ef79cc857dcfbe19c5942187d053e4d28"
+  },
+  {
+    "selected_ids": [
+      1
+    ],
+    "stats": {
+      "total": 1512,
+      "roles": {
+        "core": 148,
+        "attribute": 102,
+        "longtail": 857,
+        "hot": 207,
+        "traffic": 198,
+        "other": 0
+      }
+    },
+    "gilet": {
+      "total": 0,
+      "offset": 0,
+      "next_offset": null
+    }
+  },
+  {
+    "selected_ids": [
+      2
+    ],
+    "stats": {
+      "total": 3994,
+      "roles": {
+        "core": 60,
+        "attribute": 148,
+        "longtail": 2158,
+        "hot": 107,
+        "traffic": 1521,
+        "other": 0
+      }
+    },
+    "gilet": {
+      "total": 200,
+      "offset": 0,
+      "next_offset": 1
+    }
+  },
+  {
+    "selected_ids": [
+      1,
+      2
+    ],
+    "stats": {
+      "total": 5213,
+      "roles": {
+        "core": 197,
+        "attribute": 218,
+        "longtail": 2850,
+        "hot": 264,
+        "traffic": 1684,
+        "other": 0
+      }
+    },
+    "gilet": {
+      "total": 200,
+      "offset": 0,
+      "next_offset": 1
+    }
+  }
+]

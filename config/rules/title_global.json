@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "version": "0.10.13",
+  "title_min_chars": 180,
+  "title_max_chars": 195,
+  "mobile_first_chars": 75,
+  "characters_include_spaces_and_punctuation": true,
+  "length_is_global_for_all_categories": true,
+  "manual_approval_may_override_copy_checks": false,
+  "notes": "全品类统一标题硬规则：180–195字符；双主长尾；每两项属性接一个核心商品词；核心词不足时才允许在最后核心词之前增加属性；标题必须以来源核心商品词结束。人工确认不能覆盖结构硬门槛。类目分支只能追加商品事实和专属审核。",
+  "primary_longtail_count": 2,
+  "attributes_per_core": 2,
+  "require_terminal_core": true,
+  "slot_separator": "single_space",
+  "allow_extra_attributes_only_when_core_shortage": true,
+  "allow_trailing_attributes": false,
+  "manual_approval_may_override_structural_contract": false
+}

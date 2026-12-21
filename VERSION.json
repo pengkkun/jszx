@@ -1,0 +1,26 @@
+{
+  "release_version": "0.10.41",
+  "release_display": "v0.10.41",
+  "edition": "v0.10.40基础＋Kimi会话复用与词库工具修复",
+  "entry_script": "PyCharm_直接运行.py",
+  "version_check_script": "PyCharm_检查当前版本.py",
+  "title_min": 180,
+  "title_max": 195,
+  "title_contract_revision": "v134_holiday_constraint_gate",
+  "based_on_uploaded_release": "v0.10.36 rollback reconstruction; v0.10.37 DeepSeek cloud changes discarded",
+  "search_revision": "v134_milp_stage_one",
+  "memory_revision": "v136_memory_shared_examples",
+  "experiment_contract": "v136_short_pair_65_75_120_125",
+  "experiment_title_range": [
+    65,
+    75
+  ],
+  "experiment_highlight_range": [
+    120,
+    125
+  ],
+  "kimi_hosted_experiment": "v138_readonly_marker_and_local_tools",
+  "kimi_dialog_close_fix": "v139_close_after_worker_and_explicit_close_button",
+  "kimi_hosted_schema_fix": "v140_remove_unsupported_json_schema_keywords_and_validate_locally",
+  "kimi_session_revision": "v141_site_category_bank_reuse_pagination_and_timeout_guard"
+}

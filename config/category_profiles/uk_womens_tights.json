@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "profile_id": "uk_womens_tights",
+  "marketplace": "UK",
+  "locale": "en_GB",
+  "category_name_zh": "英国站女士连裤袜（连脚款）",
+  "product_type_en": "Women’s Tights / Pantyhose",
+  "status": "ready",
+  "keyword_roles": [
+    "core",
+    "attribute",
+    "longtail",
+    "hot",
+    "traffic",
+    "amazon_suggest"
+  ],
+  "vision_fields": [
+    "garment_type",
+    "is_footed",
+    "is_footless",
+    "foot_coverage",
+    "waist_to_toe_one_piece",
+    "sheerness_visible",
+    "opacity_visible",
+    "waistband",
+    "gusset_visible",
+    "pattern",
+    "colour",
+    "lining_visible"
+  ],
+  "title_policy": {
+    "min_chars": 180,
+    "max_chars": 195,
+    "front_longtails": 2,
+    "max_front_chars": 75,
+    "ending_role": "core",
+    "rule_source": "config/rules/title_global.json",
+    "flexible_title": false
+  },
+  "notes": "v0.10.1第二阶段：原七大页面批量生成入口、可追溯词库、独立视觉字段、人工审核及xlsm回填已接入；首次使用建议先小批量运行并人工确认。180–195字符统一来自全局配置。",
+  "manual_approval_priority": "technical_evidence_and_length_still_checked"
+}

@@ -1,0 +1,167 @@
+{
+  "bank_reparsed_records": 5792,
+  "task81_log_claimed_bank_records": 4731,
+  "subjects": [
+    {
+      "sku": "NYJ11.10-CBK210828712",
+      "title": "coats for women uk autumn women's coats and jackets Double-Breasted Notched Lapel ladies winter coats Button Front Long Sleeve Outerwear Jacket Relaxed Fit Curly Pile Texture ladies coat",
+      "chars": 186,
+      "issues": [],
+      "review_issues": [],
+      "subtype": "coat",
+      "search_phase": "standard",
+      "tail_pairs_total": 189,
+      "pairs_deep_checked": 39,
+      "partial_combinations": 9088,
+      "valid_titles_found": 292,
+      "search_budget_exhausted": true,
+      "sources": [
+        {
+          "phrase": "coats for women uk autumn",
+          "source": "UK秋冬马甲羽绒服外套词表.xlsx!长尾词1!U4"
+        },
+        {
+          "phrase": "women's coats and jackets",
+          "source": "UK女士外套词表10.3(1).xlsx!长尾词!AW29"
+        }
+      ],
+      "groups": [
+        {
+          "attrs": [
+            "Double-Breasted",
+            "Notched Lapel"
+          ],
+          "core": "ladies winter coats",
+          "core_source": "UK女士外套词表10.3(1).xlsx!卖家精灵热搜词!M5"
+        },
+        {
+          "attrs": [
+            "Button Front",
+            "Long Sleeve"
+          ],
+          "core": "Outerwear Jacket",
+          "core_source": "UK秋冬马甲羽绒服外套词表.xlsx!Sheet1!B15"
+        },
+        {
+          "attrs": [
+            "Relaxed Fit",
+            "Curly Pile Texture"
+          ],
+          "core": "ladies coat",
+          "core_source": "UK秋冬马甲羽绒服外套词表.xlsx!核心关键词+属性!B20"
+        }
+      ],
+      "selected_attributes_origin_counts": {
+        "excel_attribute": 5,
+        "ai_visual": 1
+      }
+    },
+    {
+      "sku": "NYJ11.10-CAD240918502",
+      "title": "winter coats for women uk ladies jackets fleece women's coats and jackets Stand Collar with pockets Outdoor Jacket Long Sleeve Relaxed Fit Soft Jacket Front Zip no hood ladies coat",
+      "chars": 180,
+      "issues": [],
+      "review_issues": [],
+      "subtype": "fleece_jacket",
+      "search_phase": "standard",
+      "tail_pairs_total": 4410,
+      "pairs_deep_checked": 120,
+      "partial_combinations": 63310,
+      "valid_titles_found": 982,
+      "search_budget_exhausted": true,
+      "sources": [
+        {
+          "phrase": "winter coats for women uk ladies jackets fleece",
+          "source": "UK秋冬马甲羽绒服外套词表.xlsx!长尾词1!AH9"
+        },
+        {
+          "phrase": "women's coats and jackets",
+          "source": "UK女士外套词表10.3(1).xlsx!长尾词!AW29"
+        }
+      ],
+      "groups": [
+        {
+          "attrs": [
+            "Stand Collar",
+            "with pockets"
+          ],
+          "core": "Outdoor Jacket",
+          "core_source": "UK秋冬马甲羽绒服外套词表.xlsx!Sheet1!B11"
+        },
+        {
+          "attrs": [
+            "Long Sleeve",
+            "Relaxed Fit"
+          ],
+          "core": "Soft Jacket",
+          "core_source": "UK秋冬马甲羽绒服外套词表.xlsx!Sheet1!D37"
+        },
+        {
+          "attrs": [
+            "Front Zip",
+            "no hood"
+          ],
+          "core": "ladies coat",
+          "core_source": "UK秋冬马甲羽绒服外套词表.xlsx!核心关键词+属性!B20"
+        }
+      ],
+      "selected_attributes_origin_counts": {
+        "excel_attribute": 6
+      }
+    },
+    {
+      "sku": "NYJ11.10-CBK210831712",
+      "title": "ladies coats with pockets women's coats and jackets Notched Lapel Button Front ladies winter coats Long Sleeve Relaxed Fit Outdoor Jacket no hood Curly Pile Texture jacket for women",
+      "chars": 181,
+      "issues": [],
+      "review_issues": [],
+      "subtype": "fleece_jacket",
+      "search_phase": "standard",
+      "tail_pairs_total": 703,
+      "pairs_deep_checked": 92,
+      "partial_combinations": 51345,
+      "valid_titles_found": 667,
+      "search_budget_exhausted": true,
+      "sources": [
+        {
+          "phrase": "ladies coats with pockets",
+          "source": "UK女士外套词表10.3(1).xlsx!长尾词!M30"
+        },
+        {
+          "phrase": "women's coats and jackets",
+          "source": "UK女士外套词表10.3(1).xlsx!长尾词!AW29"
+        }
+      ],
+      "groups": [
+        {
+          "attrs": [
+            "Notched Lapel",
+            "Button Front"
+          ],
+          "core": "ladies winter coats",
+          "core_source": "UK女士外套词表10.3(1).xlsx!卖家精灵热搜词!M5"
+        },
+        {
+          "attrs": [
+            "Long Sleeve",
+            "Relaxed Fit"
+          ],
+          "core": "Outdoor Jacket",
+          "core_source": "UK秋冬马甲羽绒服外套词表.xlsx!Sheet1!B11"
+        },
+        {
+          "attrs": [
+            "no hood",
+            "Curly Pile Texture"
+          ],
+          "core": "jacket for women",
+          "core_source": "UK女士外套词表10.3(1).xlsx!卖家精灵热搜词!G30"
+        }
+      ],
+      "selected_attributes_origin_counts": {
+        "excel_attribute": 5,
+        "ai_visual": 1
+      }
+    }
+  ]
+}

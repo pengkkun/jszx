@@ -1,0 +1,42 @@
+F                                                                        [100%]
+=================================== FAILURES ===================================
+______ HolidayAndRescueTests.test_incomplete_title_is_not_marked_success _______
+
+self = <test_v095_holiday_and_rescue.HolidayAndRescueTests testMethod=test_incomplete_title_is_not_marked_success>
+
+    def test_incomplete_title_is_not_marked_success(self):
+        from unittest.mock import patch
+        raw={key:{'value':val,'confidence':'high','evidence':'visible'} for key,val in
+             {'is_pyjamas_set':'yes','pattern':'floral print','closure':'button front',
+              'bottoms':'trousers'}.items()}
+        bank=[{**r,'sources':['TEST']} for r in TEST_BANK]
+        product={'category':'PAJAMAS','images':['https://example.invalid/x.jpg'],'attributes':{},
+                 'source_title_hints':['Cotton Floral Pyjama Set']}
+        with patch('app.sleepwear_v089.chat',return_value=json.dumps(raw)) as model:
+>           title,assigned,issues=generate_pyjamas_listing(SimpleNamespace(vision_model='vision',model='writer'),product,bank)
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_v095_holiday_and_rescue.py:104: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+config = namespace(vision_model='vision', model='writer')
+product = {'attributes': {}, 'category': 'PAJAMAS', 'images': ['https://example.invalid/x.jpg'], 'source_title_hints': ['Cotton Floral Pyjama Set']}
+bank = [{'phrase': 'Floral Print Ladies Pyjamas', 'role': 'longtail', 'sources': ['TEST']}, {'phrase': 'Button Front Pyjama T...ole': 'attribute', 'sources': ['TEST']}, {'phrase': 'Neat Seam Finish', 'role': 'attribute', 'sources': ['TEST']}, ...]
+existing = None
+
+    def generate_pyjamas_listing(config,product,bank=None,existing=None):
+        selected_category=str(product.get('selected_keyword_category') or '').strip()
+        source_category=str(product.get('category') or '').upper()
+        if selected_category != CATEGORY and source_category not in ('PAJAMAS','PYJAMAS','SLEEPWEAR'):
+            raise ValueError('未明确选择UK女士睡衣类目，不能调用睡衣策略')
+        from .image_transport_v121 import prepare_images_for_vision
+        candidates=product.get('image_candidates') or product.get('images') or []
+        parts,loaded,failed=prepare_images_for_vision(candidates,target=3)
+        if not parts:
+>           raise AIError('全部同SKU图片链接均不可用，请核实链接与权限；无法在无图片时生成')
+E           app.llm.AIError: 全部同SKU图片链接均不可用，请核实链接与权限；无法在无图片时生成
+
+app/sleepwear_v089.py:523: AIError
+=========================== short test summary info ============================
+FAILED tests/test_v095_holiday_and_rescue.py::HolidayAndRescueTests::test_incomplete_title_is_not_marked_success - app.llm.AIError: 全部同SKU图片链接均不可用，请核实链接与权限；无法在无图片时生成
+1 failed, 9 deselected in 0.30s

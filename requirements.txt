@@ -1,0 +1,12 @@
+PySide6>=6.6,<7
+openpyxl>=3.1,<4
+httpx>=0.27,<1
+beautifulsoup4>=4.12,<5
+keyring>=25,<27
+pyinstaller>=6,<8
+
+Pillow>=10,<13  # Background thumbnail resizing / bounded vision JPEGs
+
+xlrd>=2,<3  # Genuine legacy .xls files
+
+scipy>=1.11,<2  # Shared deterministic MILP engine
