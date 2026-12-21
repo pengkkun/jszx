@@ -1,5 +1,6 @@
 """Desktop settings and lifecycle of a single shared, KV-only word bank."""
 import os
+import sqlite3
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlsplit
@@ -8,12 +9,14 @@ from .lan.server import create_server
 from .lan.word_repo import HttpWordRepository, ManagedWordRepository
 from .xiyou_system import merge_system_bank
 from .xiyou_catalog import bank_category
+from .xiyou_keywords import env_mcp_url
+from . import wordbank_path
 
 
 class BankSettings:
     def __init__(self, store):
         self.store = store
-        self.path = Path(store.path).with_name('xiyou.db')
+        self.path = wordbank_path.desktop_path(store)
         self.mode = store.setting('wordbank_mode', 'local')
         self.address = store.setting('wordbank_address', '')
         self.port = int(store.setting('wordbank_port', '8765'))
@@ -23,7 +26,7 @@ class BankSettings:
     def secret(self, name):
         if name in self.session:
             return self.session[name]
-        env = os.getenv(name)
+        env = env_mcp_url() if name == 'XIYOU_MCP_URL' else os.getenv(name)
         if env:
             return env
         try:
@@ -34,7 +37,7 @@ class BankSettings:
         except Exception:
             pass
         if name == 'XIYOU_MCP_URL':
-            return os.getenv('XY_MCP_URL') or self.store.setting('xiyou_mcp_url', '')
+            return self.store.setting('xiyou_mcp_url', '')
         return ''
 
     def apply(self, mode, address, port, token='', url=''):
@@ -85,7 +88,14 @@ class BankSettings:
                 raise ValueError('请配置局域网共享密钥')
             self.repo = HttpWordRepository(self.address, token)
         else:
-            local = ManagedWordRepository(self.path, self.secret('XIYOU_MCP_URL'))
+            try:
+                if self.path == wordbank_path.e_bank():
+                    wordbank_path.prepare_e_bank(self.path, Path(self.store.path).with_name('xiyou.db'))
+                local = ManagedWordRepository(self.path, self.secret('XIYOU_MCP_URL'))
+                if self.path == wordbank_path.e_bank() and self.store.setting('wordbank_drive') != 'E':
+                    self.store.save_setting('wordbank_drive', 'E')
+            except sqlite3.Error as exc:
+                raise OSError(f'西柚数据库无法打开，请检查文件和写入权限。{self.path}') from exc
             if self.mode == 'host':
                 token = self.secret('JSZX_LAN_TOKEN')
                 if not token:

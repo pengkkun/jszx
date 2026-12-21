@@ -633,7 +633,7 @@ def fetch_category_kv(store, category: str, *, url: str | None = None,
     cc, base = parse_category(category)
     if cc not in COUNTRIES:
         raise ValueError(f'暂不支持的西柚站点：{cc}')
-    url = url or os.environ.get('XIYOU_MCP_URL', '') or os.environ.get('XY_MCP_URL', '')
+    url = url or xk.env_mcp_url()
     if not url:
         try:
             url = store.setting('xiyou_mcp_url', '') if hasattr(store, 'setting') else ''
@@ -699,6 +699,8 @@ def fetch_category_kv(store, category: str, *, url: str | None = None,
 
     if not best:
         raise ValueError('西柚未返回可用词，请检查类目和站点')
+    if base == '裤子' and not (buckets['keyword'] or buckets['longtail']):
+        raise ValueError('西柚仅返回了属性，没有可用的裤装关键词或长尾，未写入缓存。')
     saved = save_buckets(store, category, buckets)
 
     summary = kv_status(store, category)

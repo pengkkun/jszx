@@ -25,6 +25,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+from urllib.parse import urlencode
 from datetime import datetime
 
 from .keywords import normalized
@@ -198,6 +199,14 @@ def check_credits(message):
         raise CreditsExhausted()
 
 
+def env_mcp_url():
+    """Allow the cloud proxy to supply only the token for the official host."""
+    token = os.getenv('XIYOU_MCP_TOKEN')
+    if token:
+        return 'https://mcp.xydc.com/mcp?' + urlencode({'mcp_token': token})
+    return os.getenv('XIYOU_MCP_URL') or os.getenv('XY_MCP_URL', '')
+
+
 def mcp_call(url: str, tool: str, arguments: dict, timeout: int = 120) -> dict:
     """Stateless streamable-HTTP JSON-RPC call; returns the parsed tool payload."""
     session = {'id': None}
@@ -266,7 +275,7 @@ def sync_seeds(store, seeds=DEFAULT_SEEDS, *, category: str = DEFAULT_CATEGORY,
     Returns aggregate counters. Network/cost is one MCP call per seed page.
     """
     import time
-    url = url or os.environ.get('XIYOU_MCP_URL', '') or os.environ.get('XY_MCP_URL', '')
+    url = url or env_mcp_url()
     if not url:
         try:
             url = store.get_setting('xiyou_mcp_url', '') if hasattr(store, 'get_setting') else ''
