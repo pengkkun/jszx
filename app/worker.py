@@ -47,6 +47,12 @@ class GenerateWorker(QThread):
         self.families=family_groups(store.products())
         self.resumable=Event();self.resumable.set();self.cancelled=Event();self.quota_exhausted=Event()
         self._title_lock=Lock();self._reserved_titles={}
+        # #49 亮点关键词跨父体严格唯一：单次批量任务内按类目记录已成功占用的
+        # 关键词原文（含换皮簇，由 v150 判定）。仅成功通过机械审核的父体占用，
+        # 失败/转人工稿不锁词。进程内状态，不跨任务持久化（避免补跑/重跑被锁）。
+        self._keyword_lock=Lock();self._used_hl_keywords={}
+        # #49 整组关键词集合签名跨父体唯一（公共大词可复用，但同一组词不整组复制）。
+        self._used_hl_combos={}
 
 
     def pause(self):
@@ -192,6 +198,7 @@ class GenerateWorker(QThread):
         if old and old.get('approved') and not self.force:
             return '完成','保留已确认的主体短标题亮点（变体共用）'
         self.store.set_item(self.task_id,sku,'运行中')
+        cat = group.get('selected_keyword_category')
         use_v150 = SHORT_PAIR_ENGINE == 'v150' and self.backend != 'kimi'
         if use_v150:
             from .short_pair_v150 import run_tagged_pair
@@ -220,7 +227,9 @@ class GenerateWorker(QThread):
             self.log.emit(f'{sku}：短标题亮点 v150 标签受控组装（后端 {self.backend}），词库 {len(bank)} 条（含西柚系统词库）{xy_note}；仅发送 1 张主图；本地检索槽位并确定性组装。')
             try:
                 rep=run_tagged_pair(self.config,group,bank,backend=self.backend,
-                                    store=self.store)
+                                    store=self.store,
+                                    reserved_keywords=self._reserved_hl_keywords(cat),
+                                    reserved_combos=self._reserved_hl_combos(cat))
             except AIBalanceError as exc:
                 self.quota_exhausted.set();self.cancelled.set()
                 return '失败',str(exc)
@@ -249,8 +258,49 @@ class GenerateWorker(QThread):
             return '失败','短标题亮点未生成：模型未返回标题或亮点（云端未出稿或输出解析失败），本次未保存草稿'
         self.store.save_draft(sku,title,[highlight],assigned,issues,approved=False)
         if res.get('mechanical_pass'):
+            self._commit_hl_keywords(cat, res)
             return '完成',f'主体及 {len(members)-1} 个变体共用短标题亮点；{len(issues)} 项人工确认提醒'
         return '失败','短标题亮点未通过基础审核：'+('；'.join(issues[:3]) or '无具体诊断')
+
+    def _reserved_hl_keywords(self, cat):
+        """本批同类目已成功占用的精准长尾关键词，供 v150 跨父体去重。
+
+        公共核心大词（品类/节日/常见功能短词）不独占，v150 内部也会豁免。
+        """
+        if not cat:
+            return None
+        with self._keyword_lock:
+            return list(self._used_hl_keywords.setdefault(cat, []))
+
+    def _reserved_hl_combos(self, cat):
+        """本批同类目已成功占用的整组关键词集合签名（norm 元组）。"""
+        if not cat:
+            return None
+        with self._keyword_lock:
+            return [tuple(c) for c in self._used_hl_combos.setdefault(cat, set())]
+
+    def _commit_hl_keywords(self, cat, res):
+        """仅成功机械审核的父体占用其长尾词与关键词组合；失败/转人工稿不锁。"""
+        if not cat or not isinstance(res, dict):
+            return
+        from .short_pair_v150 import cross_sku_is_shared_keyword
+        kws = []
+        for g in (res.get('highlight_groups') or []):
+            if isinstance(g, dict):
+                k = str(g.get('keyword') or '').strip()
+                # 公共大词允许跨父体复用，不进入独占保留集。
+                if k and not cross_sku_is_shared_keyword(k):
+                    kws.append(k)
+        combo = tuple(res.get('combo_signature') or ())
+        with self._keyword_lock:
+            bucket = self._used_hl_keywords.setdefault(cat, [])
+            existing = {k.lower() for k in bucket}
+            for k in kws:
+                if k.lower() not in existing:
+                    bucket.append(k)
+                    existing.add(k.lower())
+            if combo:
+                self._used_hl_combos.setdefault(cat, set()).add(combo)
 
 
     def _process_outerwear(self,sku,members,scoped_bank):

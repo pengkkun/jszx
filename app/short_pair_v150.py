@@ -48,8 +48,20 @@ V150_REVISION = 'v150_dynamic_keyword_rounds'
 # or a short tail), NOT a 36-44 char longtail carrying "for women uk".
 KW_MIN_LEN, KW_TARGET_LEN, KW_MAX_LEN = 5, 19, 34
 # Search caps keep the per-SKU bounded enumeration fast over the full bank.
-KW_PAIR_CAP = 10
-SEARCH_NODE_BUDGET = 3000
+# Pair candidates are diversity-sampled across attribute anchors (see
+# compose_highlight), so a larger cap does not re-concentrate on the top attrs.
+KW_PAIR_CAP = 24
+KW_SINGLE_CAP = 24
+SEARCH_NODE_BUDGET = 6000
+# A keyword whose non-category/audience/site modifier roots are at most this
+# many is treated as a shared demand word (christmas leggings / high waisted
+# leggings / fleece lined leggings) that many same-theme parents may reuse.
+# Longer multi-modifier precise tails are exclusively reserved per parent.
+SHARED_KW_MOD_ROOT_MAX = 3
+# Max occurrences of the same garment centre noun (leggings / trousers / ...)
+# inside ONE highlight keyword slot sequence. The title keeps its own single
+# noun; this stops "X leggings, Y leggings, Z leggings" stuffing across rounds.
+HL_CATEGORY_NOUN_CAP = 2
 # Per-attribute character cap: long attributes push a round over budget.
 ATTR_MAX_LEN = 26
 
@@ -324,6 +336,45 @@ def keyword_cluster_conflict(phrase_a: str, phrase_b: str) -> bool:
     return False
 
 
+def _keyword_mod_roots(phrase: str) -> frozenset:
+    """Keyword roots excluding the unavoidable garment/audience/site skeleton.
+
+    Everything left is a selling modifier (motif, holiday, material, fit,
+    waist, pocket, scene, ...) that measures how specific the search term is.
+    """
+    return _roots(phrase) - EXEMPT_ROOTS - BOTTOMS_ROOTS
+
+
+# Concrete bottom garment centre nouns counted by the in-highlight repetition
+# cap. Kept separate from BOTTOMS_ROOTS so ambiguous length words such as
+# "short" (short sleeve) or lounge markers do not inflate the noun count.
+_HL_NOUN_STEMS = frozenset(stem(w) for w in (
+    'legging', 'leggings', 'jegging', 'jeggings', 'tight', 'tights',
+    'trouser', 'trousers', 'pant', 'pants', 'jean', 'jeans',
+    'jogger', 'joggers', 'pyjama', 'pyjamas', 'pajama', 'pajamas',
+))
+
+
+def highlight_category_nouns(phrase: str) -> frozenset:
+    """Stemmed garment centre nouns carried by one highlight keyword phrase."""
+    return frozenset(r for r in _roots(phrase) if r in _HL_NOUN_STEMS)
+
+
+def cross_sku_is_shared_keyword(phrase: str, role: str = '') -> bool:
+    """Whether a highlight keyword is a reusable core demand word (#49).
+
+    User-confirmed policy: short single/few-intent terms such as
+    ``leggings``, ``high waisted leggings`` or ``christmas leggings`` are
+    shared across same-theme parent products and are NOT exclusively locked.
+    Only longer multi-modifier precise tails / conversion terms take part in
+    cross-parent reservation. Whole keyword-combo signatures are still unique
+    via ``reserved_combos`` even when every individual word is shared.
+    """
+    if str(role or '').lower() == 'core':
+        return True
+    return len(_keyword_mod_roots(phrase)) <= SHARED_KW_MOD_ROOT_MAX
+
+
 def _highlight_feature_roots(phrase: str) -> frozenset:
     """Within-highlight reusable modifier roots.
 
@@ -436,6 +487,24 @@ def is_bottoms(phrase: str) -> bool:
     """Category gate: garment noun in the bottoms set, no opposing class noun."""
     rs = _roots(phrase)
     return bool(rs & BOTTOMS_ROOTS) and not (rs & EXCLUDE_ROOTS)
+
+
+# Attribute roots that can stand alone as a closing highlight phrase without a
+# following garment noun. Bare fabric/pattern modifiers (fleece lined, printed,
+# thermal) are NOT here: in a keyword-less fill group they dangle at the comma
+# boundary ("..., elasticated waist printed"). A noun-led feature (waist,
+# pocket, control, length, hem, fabric, ...) closes cleanly.
+FILL_STANDALONE_ROOTS = frozenset(stem(w) for w in (
+    'waist', 'waistband', 'waistline', 'pocket', 'control', 'tummy', 'lift',
+    'butt', 'booty', 'leg', 'length', 'ankle', 'hem', 'cuff', 'drawstring',
+    'fit', 'rise', 'seam', 'fabric', 'material', 'lining', 'liner', 'band',
+    'size', 'closure', 'stirrup', 'footed', 'crop', 'cropped',
+))
+
+
+def fill_attr_standalone(phrase: str) -> bool:
+    """Whether an attribute phrase can close a keyword-less fill group."""
+    return bool(_roots(phrase) & FILL_STANDALONE_ROOTS)
 
 
 def _material_conflict(phrase: str, tag_material: str) -> bool:
@@ -803,13 +872,13 @@ def compose_title(tails: list[dict], tags: dict, color_policy: dict | None = Non
     near = None       # closest raw pair to the length band (review fallback)
     raw_fit = None    # raw pair in band whose de-duplicated form is too short
 
-    def _holiday_missing(text: str) -> bool:
-        if not holiday_required or holiday_present(text, tags):
-            return False
-        if not any('节日款标题' in x for x in issues):
-            issues.append('节日款标题缺少节日词（' + ', '.join(sorted(holiday))
-                          + '），需人工复核')
-        return True
+    def _holiday_ok(text: str) -> bool:
+        # Pure selection predicate. Do NOT append issues while scanning
+        # candidates: a rejected intermediate phrase that lacks the festival
+        # must not leave a stale "missing holiday" issue on a later valid title.
+        if not holiday_required:
+            return True
+        return holiday_present(text, tags)
 
     # Single precise longtail: allowed when one sourced audience phrase alone
     # fills 65-75; a second complementary tail is only joined when needed.
@@ -817,12 +886,12 @@ def compose_title(tails: list[dict], tags: dict, color_policy: dict | None = Non
     for t in audience:
         dt = dedupe_title_phrase(t['phrase'], '')
         dn = len(dt)
-        if TITLE_LO <= dn <= TITLE_HI and not _holiday_missing(dt):
+        if TITLE_LO <= dn <= TITLE_HI and _holiday_ok(dt):
             return {'ok': True, 'title': dt, 't1': t['phrase'], 't2': '',
                     'chars': dn, 'roots': _roots(dt), 'issues': issues,
                     'review': False, 'composition': 'single_longtail'}
         if single_raw_fit is None and TITLE_LO <= len(t['phrase']) <= TITLE_HI \
-                and not _holiday_missing(t['phrase']):
+                and _holiday_ok(t['phrase']):
             single_raw_fit = t
     if single_raw_fit is not None:
         t = single_raw_fit
@@ -842,14 +911,14 @@ def compose_title(tails: list[dict], tags: dict, color_policy: dict | None = Non
             dedup_title = dedupe_title_phrase(t1['phrase'], t2['phrase'])
             dn = len(dedup_title)
 
-            if TITLE_LO <= dn <= TITLE_HI and not _holiday_missing(dedup_title):
+            if TITLE_LO <= dn <= TITLE_HI and _holiday_ok(dedup_title):
                 return {'ok': True, 'title': dedup_title, 't1': t1['phrase'],
                         't2': t2['phrase'], 'chars': dn,
                         'roots': _roots(dedup_title), 'issues': issues,
                         'review': False, 'composition': 'two_longtails'}
 
             if TITLE_LO <= raw_n <= TITLE_HI and raw_fit is None \
-                    and not _holiday_missing(raw_title):
+                    and _holiday_ok(raw_title):
                 raw_fit = (t1, t2, raw_title, raw_n)
 
             if near is None or abs(raw_n - mid) < near[0]:
@@ -868,9 +937,15 @@ def compose_title(tails: list[dict], tags: dict, color_policy: dict | None = Non
     if near:
         _, t1, t2, title, n = near
         issues.append(f'标题本地拼装 {n} 字符，要求 {TITLE_LO}–{TITLE_HI}；无落区间组合，需人工复核')
+        if holiday_required and not holiday_present(title, tags):
+            issues.append('节日款标题缺少节日词（' + ', '.join(sorted(holiday))
+                          + '），需人工复核')
         return {'ok': False, 'title': title, 't1': t1['phrase'], 't2': t2['phrase'],
                 'chars': n, 'roots': _roots(title), 'issues': issues, 'review': review}
     issues.append('标题不足两条互补长尾，需人工复核；本地不凑通用词')
+    if holiday_required:
+        issues.append('节日款标题缺少节日词（' + ', '.join(sorted(holiday))
+                      + '），需人工复核')
     return {'ok': False, 'title': '', 't1': '', 't2': '', 'chars': 0,
             'roots': set(), 'issues': issues, 'review': True}
 
@@ -881,7 +956,10 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
                      color_policy: dict | None = None,
                      fact_roots: set[str] | None = None,
                      fit_policy: dict | None = None,
-                     title_text: str = '') -> dict:
+                     title_text: str = '',
+                     reserved_keywords: list[str] | set[str] | tuple[str, ...] | None = None,
+                     reserved_combos: list | set | tuple | None = None,
+                     category_noun_cap: int | None = HL_CATEGORY_NOUN_CAP) -> dict:
     """Assemble dynamic "Attr1 Attr2 Keyword" rounds joined by commas.
 
     The keyword slot is a short precise search term (core / hot / traffic or a
@@ -955,6 +1033,74 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
         for r in kws if phrase_is_verbatim_run(r['phrase'], title_seq)
     }
 
+    # --- Cross-parent strict keyword uniqueness (#49) ---
+    # ``reserved_keywords`` holds keyword phrases already committed by other
+    # parent products in the same batch. ``None`` disables the cross-SKU gate
+    # (single-SKU callers and legacy tests keep their behaviour); passing a
+    # collection — even an empty one — enables strict mode. Exact norms and
+    # re-skinned same-cluster phrases are both blocked.
+    strict_cross_sku = reserved_keywords is not None
+    # Only precise multi-modifier longtails are exclusively reserved. Shared
+    # core demand words (christmas / high waisted / fleece / ...) are filtered
+    # out of the reservation set so they never trigger cross-parent clustering.
+    reserved_norm: set[str] = set()
+    reserved_phrases: list[str] = []
+    if strict_cross_sku:
+        for _p in reserved_keywords:
+            _p = str(_p or '').strip()
+            if _p and not cross_sku_is_shared_keyword(_p):
+                reserved_phrases.append(_p)
+                reserved_norm.add(normalized(_p))
+
+    # Whole keyword-set signatures already committed by other parents. Unlike
+    # single-word reservation these still apply when every word is a shared
+    # core term, preventing identical multi-round combos across SKUs.
+    combo_lock_enabled = reserved_combos is not None
+    reserved_combo_sets: set[frozenset] = set()
+    if combo_lock_enabled:
+        for _c in reserved_combos or ():
+            try:
+                _fs = frozenset(str(x) for x in _c if x)
+            except TypeError:
+                continue
+            if _fs:
+                reserved_combo_sets.add(_fs)
+
+    def _cross_reserved(phrase: str, kn: str, role: str = '') -> bool:
+        if not strict_cross_sku:
+            return False
+        # Shared core words are reusable across parents and never cluster-locked.
+        if cross_sku_is_shared_keyword(phrase, role):
+            return False
+        if kn in reserved_norm:
+            return True
+        return any(keyword_cluster_conflict(phrase, old) for old in reserved_phrases)
+
+    cross_blocked_norms: set[str] = set()
+    if strict_cross_sku:
+        for _r in kws:
+            _kn = _r.get('norm') or normalized(_r['phrase'])
+            if _cross_reserved(_r['phrase'], _kn, _r.get('role')):
+                cross_blocked_norms.add(_kn)
+
+    def _kw_unavailable(_r: dict) -> bool:
+        _kn = _r.get('norm') or normalized(_r['phrase'])
+        return _kn in cross_blocked_norms or _kn in blocked_title_norms
+
+    available_kw_n = sum(1 for _r in kws if not _kw_unavailable(_r))
+    shared_pool_n = sum(
+        1 for _r in kws
+        if cross_sku_is_shared_keyword(_r['phrase'], _r.get('role')))
+    longtail_pool_n = len(kws) - shared_pool_n
+    longtail_available_n = sum(
+        1 for _r in kws
+        if not _kw_unavailable(_r)
+        and not cross_sku_is_shared_keyword(_r['phrase'], _r.get('role')))
+    shared_available_n = sum(
+        1 for _r in kws
+        if not _kw_unavailable(_r)
+        and cross_sku_is_shared_keyword(_r['phrase'], _r.get('role')))
+
     # Descriptor / word-count / tag / observed-fact ranking lives in
     # `_attr_rank`; fact-backed specific phrases outrank generic fillers while
     # length and slot budget stay deterministic.
@@ -964,8 +1110,16 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
 
     if len(attrs) < 2 or not kws:
         issues.append('亮点无法组成轮次（每轮两属性+一关键词），需人工复核；本地不凑通用词')
+        if strict_cross_sku and kws and longtail_available_n == 0:
+            issues.append('跨稿长尾唯一：本款多修饰精准长尾均被本批其他父体占用或属同一换皮词簇，需按本款标签补充独立长尾关键词')
         return {'ok': False, 'highlight': '', 'groups': [], 'chars': 0,
-                'issues': issues, 'review': True, 'composition': 'dynamic_rounds'}
+                'issues': issues, 'review': True, 'composition': 'dynamic_rounds',
+                'strict_cross_sku': strict_cross_sku, 'keyword_pool': len(kws),
+                'keyword_available': available_kw_n,
+                'longtail_available': longtail_available_n,
+                'shared_available': shared_available_n,
+                'combo_signature': (),
+                'cross_sku_blocked': len(cross_blocked_norms)}
 
     def _norm(r: dict) -> str:
         return r.get('norm') or normalized(r['phrase'])
@@ -976,15 +1130,40 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
     # different concrete slots, share no root, and do not repeat keyword roots.
     pair_pool: dict[str, list[tuple[dict, dict]]] = {}
     single_pool: dict[str, list[dict]] = {}
+
+    def _diverse_pairs(by_anchor: dict[str, list], cap: int) -> list:
+        # Round-robin across first-attribute anchors. Taking the top N pairs
+        # otherwise keeps the highest-ranked attr in nearly every pair, so once
+        # round one consumes it later rounds find no legal pair and builds
+        # collapse to a single short group.
+        anchors = list(by_anchor)
+        progress = {a: 0 for a in anchors}
+        out: list = []
+        while len(out) < cap:
+            moved = False
+            for a in anchors:
+                lst = by_anchor[a]
+                j = progress[a]
+                if j < len(lst):
+                    out.append(lst[j])
+                    progress[a] = j + 1
+                    moved = True
+                    if len(out) >= cap:
+                        break
+            if not moved:
+                break
+        return out
+
     for kw in kws:
         kr = _roots(kw['phrase'])
-        pairs: list[tuple[dict, dict]] = []
         singles: list[dict] = []
+        by_anchor: dict[str, list[tuple[dict, dict]]] = {}
         for i, a1 in enumerate(attrs):
             r1 = _roots(a1['phrase'])
             if r1 & kr:
                 continue
             singles.append(a1)
+            bucket = by_anchor.setdefault(_norm(a1), [])
             for a2 in attrs[i + 1:]:
                 r2 = _roots(a2['phrase'])
                 if r2 & kr or (r1 & r2):
@@ -992,10 +1171,29 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
                 s1, s2 = attr_slot(a1['phrase']), attr_slot(a2['phrase'])
                 if s1 == s2 and s1 != 'other':
                     continue
-                pairs.append((a1, a2))
+                bucket.append((a1, a2))
         kn = _norm(kw)
-        pair_pool[kn] = pairs[:KW_PAIR_CAP]
-        single_pool[kn] = singles[:KW_PAIR_CAP]
+        pair_pool[kn] = _diverse_pairs(by_anchor, KW_PAIR_CAP)
+        single_pool[kn] = singles[:KW_SINGLE_CAP]
+
+    # Keyword-less attribute fill pairs. Once the garment-noun cap / keyword
+    # supply leaves a two-round build a few chars short of 110, one final
+    # "Attr Attr" group (no keyword, hence no repeated centre noun) closes the
+    # length. Same root/slot compatibility as keyword rounds; dynamically
+    # filtered against used_attr at search time.
+    fill_singles = [a for a in attrs if fill_attr_standalone(a['phrase'])]
+    fill_by_anchor: dict[str, list[tuple[dict, dict]]] = {}
+    for i, a1 in enumerate(fill_singles):
+        r1 = _roots(a1['phrase'])
+        fill_bucket = fill_by_anchor.setdefault(_norm(a1), [])
+        for a2 in fill_singles[i + 1:]:
+            if r1 & _roots(a2['phrase']):
+                continue
+            s1, s2 = attr_slot(a1['phrase']), attr_slot(a2['phrase'])
+            if s1 == s2 and s1 != 'other':
+                continue
+            fill_bucket.append((a1, a2))
+    attr_fill_pairs = _diverse_pairs(fill_by_anchor, KW_PAIR_CAP)
 
     def _round_len(a1: dict, a2: dict | None, kw: dict, joined: bool) -> int:
         words = [a1['phrase']]
@@ -1004,12 +1202,19 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
         words.append(kw['phrase'])
         return len(' '.join(words)) + (2 if joined else 0)
 
+    def _fill_len(a1: dict, a2: dict | None, joined: bool) -> int:
+        n = len(a1['phrase'])
+        if a2 is not None:
+            n += 1 + len(a2['phrase'])
+        return n + (2 if joined else 0)
+
     best_in_band: tuple[list, int] | None = None   # 110-120
     best_ceiling: tuple[list, int] | None = None   # 121-125 (still valid)
     best_near: list | None = None                  # longest build below 110
     best_near_len = 0
     nodes = 0
     stop = False
+    combo_rejected = 0
     mid_target = (HL_LO + HL_TARGET_HI) // 2
 
     def _rank_quality(chosen: list) -> tuple:
@@ -1028,11 +1233,12 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
                 tag_score += tag_match_score(a, tags)
                 fact_score += _fact_hits(a['phrase'], fact_roots)
                 syn += 1 if a.get('synthetic') else 0
-            phrases.append(kw['phrase'])
-            tag_score += tag_match_score(kw, tags)
-            fact_score += _fact_hits(kw['phrase'], fact_roots)
-            syn += 1 if kw.get('synthetic') else 0
-            kw_len += abs(len(kw['phrase']) - KW_TARGET_LEN)
+            if kw is not None:
+                phrases.append(kw['phrase'])
+                tag_score += tag_match_score(kw, tags)
+                fact_score += _fact_hits(kw['phrase'], fact_roots)
+                syn += 1 if kw.get('synthetic') else 0
+                kw_len += abs(len(kw['phrase']) - KW_TARGET_LEN)
             round_phrases.append(phrases)
         rep = repetition_cost(round_phrases)
         # Relevance/fact correctness first; among equally grounded builds
@@ -1040,7 +1246,16 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
         return (-tag_score, -fact_score, rep, syn, kw_len)
 
     def _consider(chosen: list, length: int):
-        nonlocal best_in_band, best_ceiling, best_near, best_near_len
+        nonlocal best_in_band, best_ceiling, best_near, best_near_len, combo_rejected
+        # Whole keyword-set uniqueness across parents: an in-length build whose
+        # keyword set was already committed is not accepted; DFS keeps searching
+        # other attribute/keyword combinations.
+        if combo_lock_enabled and HL_LO <= length <= HL_HI:
+            _combo = frozenset(_norm(kw) for _a1, _a2, kw in chosen
+                               if kw is not None)
+            if _combo in reserved_combo_sets:
+                combo_rejected += 1
+                return
         if HL_LO <= length <= HL_TARGET_HI:
             key = (abs(length - mid_target), _rank_quality(chosen))
             if best_in_band is None or \
@@ -1056,9 +1271,15 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
             best_near = list(chosen)
             best_near_len = length
 
-    def _kw_blocked(kw: dict, chosen: list, used_kw: set) -> str | None:
+    def _kw_blocked(kw: dict, chosen: list, used_kw: set,
+                    noun_counts: dict) -> str | None:
         kn = _norm(kw)
         if kn in used_kw or kn in blocked_title_norms:
+            return None
+        # Strict cross-parent uniqueness: a precise longtail already committed
+        # by another parent SKU (or its re-skinned same-cluster form) cannot be
+        # selected. Shared core words are exempt inside _cross_reserved.
+        if _cross_reserved(kw['phrase'], kn, kw.get('role')):
             return None
         # No same keyword cluster across rounds (different surface forms of
         # the same intent + garment, e.g. "...leggings women" vs
@@ -1066,11 +1287,19 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
         if any(keyword_cluster_conflict(kw['phrase'], old[2]['phrase'])
                for old in chosen):
             return None
+        # In-highlight garment-noun cap: once legging(s) has filled its keyword
+        # slots, later rounds must use a different centre noun (tights/pants/
+        # joggers/...) or no noun; they cannot repeat the same noun a 3rd time.
+        if category_noun_cap:
+            for noun in highlight_category_nouns(kw['phrase']):
+                if noun_counts.get(noun, 0) >= category_noun_cap:
+                    return None
         # Modifier overlap with earlier attribute rounds is scored softly by
         # repetition_cost during candidate ranking, not hard-blocked.
         return kn
 
-    def dfs(used_attr: set, used_kw: set, chosen: list, length: int):
+    def dfs(used_attr: set, used_kw: set, chosen: list, length: int,
+            noun_counts: dict):
         nonlocal nodes, stop
         nodes += 1
         if stop or nodes > SEARCH_NODE_BUDGET:
@@ -1089,12 +1318,36 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
         if len(chosen) >= HL_MAX_ROUNDS:
             return
 
+        # Keyword-less final attribute fill group: at most one, only after a
+        # keyword round, and only when it lands the build inside 110-125. It
+        # closes a small length gap without repeating a capped garment noun and
+        # without introducing an off-category replacement keyword. It is a
+        # terminal candidate, so it does not recurse or mutate used_attr.
+        if (chosen and length < HL_LO
+                and not any(old_kw is None for _x, _y, old_kw in chosen)):
+            for fa1, fa2 in attr_fill_pairs:
+                fn1, fn2 = _norm(fa1), _norm(fa2)
+                if fn1 in used_attr or fn2 in used_attr:
+                    continue
+                fl = length + _fill_len(fa1, fa2, True)
+                if HL_LO <= fl <= HL_HI:
+                    _consider(chosen + [(fa1, fa2, None)], fl)
+            for fa1 in fill_singles:
+                fn1 = _norm(fa1)
+                if fn1 in used_attr:
+                    continue
+                fl = length + _fill_len(fa1, None, True)
+                if HL_LO <= fl <= HL_HI:
+                    _consider(chosen + [(fa1, None, None)], fl)
+
         for kw in kws:
             if stop:
                 return
-            kn = _kw_blocked(kw, chosen, used_kw)
+            kn = _kw_blocked(kw, chosen, used_kw, noun_counts)
             if kn is None:
                 continue
+            knouns = (highlight_category_nouns(kw['phrase'])
+                      if category_noun_cap else frozenset())
 
             # Standard rounds: two attributes + one keyword.
             for a1, a2 in pair_pool.get(kn, ()):
@@ -1107,7 +1360,13 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
                 chosen.append((a1, a2, kw))
                 used_attr.update((n1, n2))
                 used_kw.add(kn)
-                dfs(used_attr, used_kw, chosen, nl)
+                for noun in knouns:
+                    noun_counts[noun] = noun_counts.get(noun, 0) + 1
+                dfs(used_attr, used_kw, chosen, nl, noun_counts)
+                for noun in knouns:
+                    noun_counts[noun] -= 1
+                    if noun_counts[noun] <= 0:
+                        del noun_counts[noun]
                 used_kw.discard(kn)
                 used_attr.discard(n1)
                 used_attr.discard(n2)
@@ -1125,17 +1384,31 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
                     if HL_LO <= nl <= HL_HI:
                         _consider(chosen + [(a1, None, kw)], nl)
 
-    dfs(set(), set(), [], 0)
+    dfs(set(), set(), [], 0, {})
 
     def _emit(chosen: list, composition: str, ok: bool,
               extra_issue: str = '') -> dict:
-        groups = [{'attributes': [a['phrase'] for a in (a1, a2) if a is not None],
-                   'keyword': kw['phrase']} for a1, a2, kw in chosen]
-        highlight = ', '.join(' '.join(g['attributes'] + [g['keyword']])
-                              for g in groups)
+        groups = []
+        for a1, a2, kw in chosen:
+            groups.append({
+                'attributes': [a['phrase'] for a in (a1, a2) if a is not None],
+                'keyword': kw['phrase'] if kw is not None else '',
+            })
+
+        def _group_text(g: dict) -> str:
+            parts = list(g['attributes'])
+            if g.get('keyword'):
+                parts.append(g['keyword'])
+            return ' '.join(parts)
+
+        highlight = ', '.join(_group_text(g) for g in groups)
+        attr_fill_rounds = sum(1 for g in groups if not g.get('keyword'))
+        if attr_fill_rounds and ok:
+            composition = composition + '_attr_fill'
         out = {'ok': ok, 'highlight': highlight, 'groups': groups,
                'chars': len(highlight), 'issues': list(issues), 'review': review,
-               'composition': composition, 'rounds': len(groups)}
+               'composition': composition, 'rounds': len(groups),
+               'attr_fill_rounds': attr_fill_rounds}
         if extra_issue:
             out['issues'].append(extra_issue)
         if holiday_required and highlight and not holiday_present(highlight, tags):
@@ -1145,6 +1418,51 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
             out['issues'].append(
                 '亮点缺少节日词（' + ', '.join(sorted(holiday_roots_set))
                 + '），需人工复核')
+        _noun_counts: dict = {}
+        for g in groups:
+            for _noun in highlight_category_nouns(g.get('keyword', '')):
+                _noun_counts[_noun] = _noun_counts.get(_noun, 0) + 1
+        # Under-length / no-group builds. Attribute the failure precisely:
+        # only a true lack of an available distinctive longtail is a replenish
+        # signal; remaining short builds are multi-round length/pair search
+        # interruptions and must not be reported as keyword exhaustion.
+        if strict_cross_sku and (not groups or out['chars'] < HL_LO) \
+                and (not out['ok'] or out['review']):
+            # Only a real cross-parent block is a reservation shortage. An empty
+            # precise-longtail pool (all shared core words) or a large DFS
+            # combo-rejection enumeration count must NOT be reported as words
+            # occupied by other parents; those are length/pair/noun-cap
+            # orchestration limits already covered by the short-build issue.
+            if cross_blocked_norms and longtail_available_n == 0:
+                out['issues'].append(
+                    f'跨稿长尾唯一：{len(cross_blocked_norms)} 个精准长尾与本批其他父体同簇，'
+                    f'已无未占用长尾（公共大词 {shared_available_n} 个可复用但不足以独立区分）；'
+                    f'需按本款图案/节日/材质/版型补充独立长尾关键词后人工复核')
+            elif available_kw_n == 0:
+                out['issues'].append(
+                    '跨稿唯一/标题去重后当前没有可用关键词，需补充关键词后人工复核')
+            elif category_noun_cap and groups and any(
+                    c >= category_noun_cap for c in _noun_counts.values()):
+                out['issues'].append(
+                    f'稿内品类中心词上限 {category_noun_cap} 次后缺少不同中心词，'
+                    '且可独立收尾的名词性属性/合法配对不足以补足长度；'
+                    '需补充相关差异化关键词或腰头/口袋/裤长等名词性卖点后人工复核')
+        _combo_sig = tuple(sorted(
+            normalized(g['keyword']) for g in groups if g.get('keyword')))
+        out.update({
+            'strict_cross_sku': strict_cross_sku,
+            'category_noun_cap': category_noun_cap,
+            'category_noun_counts': _noun_counts,
+            'keyword_pool': len(kws),
+            'keyword_available': available_kw_n,
+            'longtail_pool': longtail_pool_n,
+            'shared_pool': shared_pool_n,
+            'longtail_available': longtail_available_n,
+            'shared_available': shared_available_n,
+            'combo_rejected': combo_rejected,
+            'combo_signature': _combo_sig,
+            'cross_sku_blocked': len(cross_blocked_norms),
+        })
         return out
 
     if best_in_band is not None:
@@ -1161,8 +1479,19 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
             f'（硬顶 {HL_HI}）；可用不重复关键词/属性不足，需人工复核')
     review = True
     issues.append('亮点无法组成至少一轮合法的“两属性+关键词”，需人工复核')
+    if strict_cross_sku and longtail_available_n == 0 and cross_blocked_norms:
+        issues.append(
+            f'跨稿长尾唯一：被其他父体占用/同簇拦截 {len(cross_blocked_norms)} 个精准长尾，'
+            f'剩余可用约 {available_kw_n} 个（其中公共大词 {shared_available_n} 个）；'
+            '需补充独立长尾后人工复核')
     return {'ok': False, 'highlight': '', 'groups': [], 'chars': 0,
-            'issues': issues, 'review': True, 'composition': 'dynamic_rounds'}
+            'issues': issues, 'review': True, 'composition': 'dynamic_rounds',
+            'strict_cross_sku': strict_cross_sku, 'keyword_pool': len(kws),
+            'keyword_available': available_kw_n,
+            'longtail_available': longtail_available_n,
+            'shared_available': shared_available_n,
+            'combo_signature': (),
+            'cross_sku_blocked': len(cross_blocked_norms)}
 
 
 CAP_TAIL, CAP_ATTR, CAP_CORE = 20, 30, 10
@@ -1244,7 +1573,9 @@ def _tag_vision(cfg, product: dict, pictures: list, branch: str) -> dict:
 
 
 def run_tagged_pair(cfg, product: dict, rows: list, *, backend: str = 'deepseek',
-                    store=None, branch: str | None = None) -> dict:
+                    store=None, branch: str | None = None,
+                    reserved_keywords: list[str] | set[str] | tuple[str, ...] | None = None,
+                    reserved_combos: list | set | tuple | None = None) -> dict:
     """v150 entry: one vision tag call, local slot retrieval and controlled compose."""
     if not rows:
         raise AIError('当前选择词库为空')
@@ -1273,7 +1604,9 @@ def run_tagged_pair(cfg, product: dict, rows: list, *, backend: str = 'deepseek'
         hcomp = compose_highlight(slots['attributes'], slots['tails'], tcomp['roots'],
                                   tags, color_policy=color_policy, fact_roots=fact_roots,
                                   fit_policy=fit_policy,
-                                  title_text=tcomp.get('title', ''))
+                                  title_text=tcomp.get('title', ''),
+                                  reserved_keywords=reserved_keywords,
+                                  reserved_combos=reserved_combos)
 
     issues = list(dict.fromkeys(tcomp['issues'] + hcomp['issues']))
     if tags['confidence'] == 'low':
@@ -1312,6 +1645,11 @@ def run_tagged_pair(cfg, product: dict, rows: list, *, backend: str = 'deepseek'
         'tags': tags,
         'title_groups': [x for x in (tcomp['t1'], tcomp['t2']) if x],
         'highlight_groups': hcomp['groups'],
+        'keyword_available': hcomp.get('keyword_available'),
+        'longtail_available': hcomp.get('longtail_available'),
+        'combo_signature': hcomp.get('combo_signature'),
+        'cross_sku_blocked': hcomp.get('cross_sku_blocked'),
+        'strict_cross_sku': hcomp.get('strict_cross_sku'),
     }
     assigned = {
         'writer_rule_version': V150_REVISION,

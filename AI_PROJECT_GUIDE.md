@@ -1,0 +1,290 @@
+# JSZX 无敌标题王 · AI 交接与项目全景说明
+
+> 最后更新：2026-12-21　对应版本：`app/__init__.py` = **0.10.41**
+> 本文档面向任何接手本仓库的 AI / 开发者，目标是不依赖历史对话也能理解项目、找到真正生效的代码、按既定规则修改并验证。
+> 规则类结论以**当前代码常量与用户最新口头确认为准**；历史 `README_v*.md` 只记录演进过程，部分长度/结构口径已被 v150 取代，不要直接照搬旧 README 的数字。
+
+---
+
+## 1. 项目是做什么的
+
+面向亚马逊跨境电商运营的 **Windows 本地桌面应用**（PySide6），核心能力：
+
+1. 导入商品源表 / 上架表与多套关键词词库（本地清洗词库 + 西柚洞察 MCP 系统词库）。
+2. 按 SKU/父体（变体组）生成英国站（UK）等站点的商品**标题（Title）**与**亮点（Bullet Points / Key Product Features）**。
+3. 生成结果落 SQLite 草稿，经内置审核/人工复核后导出到亚马逊上架表（`.xlsm/.xlsx/.csv`）。
+4. 预留局域网共享词库服务、客户端只读词库仓储与 Gitee/Git 在线更新骨架。
+
+当前主攻类目：**UK 女士保暖裤 / 打底裤（bottoms）**，并规划外套、睡衣及 DE/FR/IT 多语言站点。
+
+生成路线有两代，务必区分：
+
+- **当前主链路（确定性本地组装，低成本）**：`app/short_pair_v150.py` + `app/fact_compose_v150.py` + `app/bottoms_vocab_v150.py`，由 `app/worker.py` 的短对流程调用。不依赖大模型即可稳定出稿，是本说明重点。
+- **历史/实验链路**：Kimi/DeepSeek 等 LLM 生成（`app/llm.py`、`app/kimi_*.py`、`app/short_writer_v136.py`、`app/short_pair_v142.py` 等）与大量 `title_v0xx.py / policy_v0xx.py / *_v1xx.py` 版本化模块。它们仍被部分旧测试和旧类目（外套/睡衣/冬装约束求解）引用，但**不是保暖裤 v150 主路径**。修 bug 前先确认调用方，不要默认改最新版本号文件就是生效文件。
+
+---
+
+## 2. 运行、测试与环境
+
+- 操作系统：Windows；Shell 为 PowerShell 7（**不要用 Bash 语法**，`&&` 仅 PS7+ 可用）。
+- Python：64 位 3.11–3.13；项目虚拟环境在 `.venv\Scripts\python.exe`（3.12）。
+- 一键启动：`PyCharm_直接运行.py`（会自动 relaunch 到 `.venv`）；等价于 `python main.py`。
+- 运行依赖：`requirements_runtime.txt`（PySide6、openpyxl、httpx、beautifulsoup4、keyring、Pillow、xlrd、scipy）。
+
+PowerShell 下跑测试（中文输出建议设 UTF-8）：
+
+```powershell
+cd "C:\Users\Administrator\Desktop\JSZX无敌标题王_v0.10.41_PyCharm"
+$env:PYTHONUTF8=1
+.\.venv\Scripts\python.exe -m pytest tests\ -q
+```
+
+只跑短对/组装/worker 相关（改动 v150 后至少跑这些）：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest `
+  tests/test_v150_category_noun_cap.py `
+  tests/test_v150_cross_sku_unique.py `
+  tests/test_v150_tagged_pair.py `
+  tests/test_v142_worker_short_pair.py `
+  tests/test_v142_short_pair.py -q
+```
+
+### 已知测试基线（不是你引入的失败）
+
+截至 2026-12-21，大范围子集
+`pytest -k "v150 or title or worker or highlight or compose or short_pair or cross_sku or noun_cap"`
+约 **199 passed / 22 failed**。22 个失败集中在旧链路：`test_v073/v079/v080/v081/v084/v091/v095/v096/v097/v098/v099/v101/v102/v126/v128/v129/v130`，已用 `git stash` 对比确认在本轮改动前同样失败，根因包括：
+
+- 旧用例仍断言 180–195 字符长标题（v150 已改为 65–75）；
+- 外套/睡衣/冬装旧约束与当前词库/夹具不匹配；
+- `test_v095` 等使用 `https://example.invalid/...` 测试图链，真实下载失败抛 `AIError`；
+- `tests/test_xiyou_system.py` 的 TTL 用例依赖“当天日期”，跨日期会失败。
+
+**判断是否新增回归的方法**：把改动文件 `git stash push <file>` 后在同一用例复跑，再 `git stash pop`；不要凭失败数量想当然。
+
+---
+
+## 3. 目录与关键文件地图
+
+```
+项目根/
+├─ main.py                     # GUI 入口：QApplication + MainWindow
+├─ PyCharm_直接运行.py          # 带 .venv 自举与环境诊断的启动器
+├─ requirements*.txt
+├─ app/
+│  ├─ window.py                # PySide6 主界面、选词/词库/任务交互（体量很大）
+│  ├─ worker.py                # QThread 批处理；v150 短对编排、草稿落库、跨父体占用桶
+│  ├─ store.py                 # SQLite 持久化（商品/词库/草稿/任务/设置/AI缓存）
+│  ├─ excel_io.py              # xlsx/xlsm/csv 导入导出、表头识别
+│  ├─ catalog.py / families.py # 商品、变体父子结构与类目
+│  ├─ title_cycle.py           # 词库按类目读取：category_rows(keywords, 类目名)
+│  ├─ keywords.py              # 分词 tokens / normalized / stem / STOP
+│  ├─ prefilter_v078.py        # 预筛、类目/词库混库治理
+│  ├─ fact_compose_v150.py     # 中文品名→结构化事实、事实译法/合成候选槽 build_slots
+│  ├─ bottoms_vocab_v150.py    # 裤装受控词表、槽位/特征词典
+│  ├─ short_pair_v150.py       # ★标题+亮点确定性组装核心（本说明第 6 节）
+│  ├─ short_pair_v142.py       # 上一版短对（保留）
+│  ├─ xiyou_keywords.py        # 西柚 MCP 原始拉词/清洗/角色映射
+│  ├─ xiyou_system.py          # 西柚系统词库：合并、30天TTL、开关、优先级、KV/批次表
+│  ├─ lan/                     # 局域网只读词库：server.py / word_repo.py / updater.py（骨架）
+│  ├─ locales.py               # 多站点（UK/DE/FR/IT/ES）本地化
+│  └─ *_v0xx.py / *_v1xx.py    # 历史规则、类目约束、LLM、审核、导出模块（按需追溯）
+├─ data/
+│  ├─ uk_winter_bottoms/       # 英国保暖裤/冬装本地词库材料
+│  ├─ uk_outerwear/            # 外套材料（有词库，缺真实商品源表）
+│  └─ uk_pyjamas/              # 睡衣材料（尚未导入主库/缺商品）
+├─ tests/                      # 105 个 test_*.py（pytest）
+├─ docs/局域网共享与在线更新预留.md
+└─ README_v*.md                # 历史版本说明（演进档案，非当前口径权威）
+```
+
+生产数据库**不在项目目录**，而在：
+
+```
+%LOCALAPPDATA%\AmazonCopyStudio\studio.db
+```
+
+`Store(path=None)` 默认连接该库；WAL 模式、`row_factory=Row`。调试时可用只读脚本连接，但**不要在未备份时写生产库**。
+
+---
+
+## 4. 数据模型与词库
+
+### 4.1 SQLite 主要表（`app/store.py`）
+
+- `products`：SKU 商品；`parent_sku` 为空表示父体，颜色/尺码子体挂父 SKU；`attributes` JSON 内含 `color/size/site_locale/title_sheet_import` 等。
+- `keywords`：清洗后关键词，字段含 `phrase, normalized, kind, sources, volume, priority, product_category, major, subcategory, placements, updated_at`。
+- `keyword_libraries` / `keyword_library_items`：多套词库及词条关联。
+- `keyword_placements`：词与类目/投放位置关系。
+- `drafts`：每个 SKU 生成稿（标题、亮点、assigned 组合 JSON、issues、审核状态）；`save_draft(...)` / `draft(sku)`。
+- `tasks` / `task_items`：批处理任务与明细。
+- `auxiliary_references`、`golden_examples`、`settings`、`ai_cache`。
+
+类目取词示例（离线脚本常用）：
+
+```python
+from app.store import Store
+from app.title_cycle import category_rows
+store = Store()
+rows = category_rows(store.keywords(), "UK女士保暖裤")  # 2026-12 约 3133 行
+```
+
+### 4.2 西柚洞察系统词库
+
+- MCP 地址由用户在界面/配置提供（**URL 内含 token，禁止写进仓库、文档、日志或截图**）。
+- `app/xiyou_keywords.py`：拉取与清洗；`app/xiyou_system.py`：
+  - `TTL_DAYS = 30`，同步批次表 `xiyou_sync_batches`，原始快照表 `xiyou_keyword_snapshots`；
+  - `SYSTEM_SOURCE = 'xiyou_system'`，合并去重保留更强 priority/volume；
+  - 仅在功能开关与类目启用时合并，并在 v150 相关性排序**之后**做有限优先级提升（不允许不相关西柚词靠高优先级强行入稿）；
+  - 轻量 KV 词库面向软件按键值调用；E 盘另有按国家/类目的 Excel 分表与 `_同步状态.json`（旧方案，未纳入 Git）。
+- 规划国家目录：UK/DE/FR/IT，分管“属性词 / 长尾词 / 关键词”，DE/FR/IT 当前尚无商品与本地词库。
+
+---
+
+## 5. 端到端生成流水线
+
+批处理入口：`GenerateWorker`（`app/worker.py`，QThread）。
+
+1. **商品分组**：按父体聚合颜色/尺码子体；父体出稿、子体共用父稿；无变体单品按“Child 但父 SKU 为空”的独立在售品处理（图/价/色/尺寸等仍填全，仅父 SKU/Theme 留空）。
+2. **类目与词库范围**：`selected_keyword_category` 决定 `category_rows` 取词；合并西柚系统词（开关开启时）。
+3. **标签与事实**：
+   - 视觉标签（可选，图片模型）+ 中文名解析 + 事实词典；
+   - `fact_compose_v150.build_slots(rows, product, tags, category)` 产出 `attributes / tails`、`facts`、`color_policy`、`fit_policy`、`fact_roots`。
+4. **标题**：`short_pair_v150.compose_title(...)`，目标 **65–75 字符**，双精准长尾或单精准长尾，节日款必须含对应节日词（只校验最终选中标题，搜索中间候选不得残留 issue）。
+5. **亮点**：`short_pair_v150.compose_highlight(...)`，规则见第 6 节。
+6. **落库与占用**：worker `_process_short_pair` 调 `run_tagged_pair`；仅 `mechanical_pass` 时保存草稿并把“非共享长尾 + 关键词组合签名”提交到**进程内**占用桶（`_used_hl_keywords` / `_used_hl_combos`，按类目隔离）。重启/跨任务不记忆，失败稿不占用。
+7. **审核/导出**：界面审核、人工修改；`excel_io` 按当批上架表实际表头映射导出。
+
+离线批量复验脚本（不在 Git 内，位于助手会话工作区）曾用名 `p0_category.py`，可作为“不启 GUI、直接对父体跑组装并出 CSV/MD”的参考；其统计口径需与最新 `compose_highlight` 返回字段同步。
+
+---
+
+## 6. v150 标题/亮点组装规则（修改前必读）
+
+权威实现：`app/short_pair_v150.py` 顶部常量与 `compose_title` / `compose_highlight`。以下为 2026-12-21 用户确认口径。
+
+### 6.1 标题
+
+- 长度 `TITLE_LO=65`、`TITLE_HI=75`。
+- 结构为双精准长尾或单精准长尾，长尾必须精准符合当前商品；核心品类词（如 leggings）标题出现 1 次即可，避免重复堆砌。
+- 节日/材质/图案/颜色/版型/尺码等受对应一致性闸约束；节日缺失 issue 只能基于**最终返回标题**生成。
+
+### 6.2 亮点长度与轮次
+
+- 目标 `HL_LO=110` – `HL_TARGET_HI=120`，硬顶 `HL_HI=125`；`HL_MAX_ROUNDS=4`。
+- 基础轮结构：**两个属性 + 一个关键词**，组成逗号分隔词组；词组之间加逗号，**末位无逗号**。
+- 长度不足时由 DFS 动态加轮/单属性收尾轮，而不是固定组数。
+- 关键词长度窗 `KW_MIN_LEN=5 / KW_TARGET_LEN=19 / KW_MAX_LEN=34`；属性上限 `ATTR_MAX_LEN=26`。
+- 搜索有节点预算 `SEARCH_NODE_BUDGET`，属性对按第一属性锚点 round-robin 多样性采样（`KW_PAIR_CAP/KW_SINGLE_CAP`），避免头部属性被第一轮耗尽后无对可配。
+
+### 6.3 关键词、跨稿去重与稿内品类词上限
+
+- 同一亮点内关键词短语不得复用，也不得通过 `keyword_cluster_conflict` 的“换皮同簇”判定（仅受众词/UK 尾巴不同视为同词）。
+- **跨父体（#49，用户拍板口径）**：
+  - 短的公共核心需求词（品类/受众/站点/常见功能修饰，`cross_sku_is_shared_keyword`，修饰根数量 ≤ `SHARED_KW_MOD_ROOT_MAX=3`，或 role=core）**允许跨父体复用**，不做单词独占；
+  - 多修饰精准长尾通过 `reserved_keywords` 按父体锁定（精确 norm + 同簇拦截）；
+  - 整组关键词集合签名 `reserved_combos`（`frozenset` 归一化词）跨已提交父体唯一，防止公共词被整组复制。
+  - `reserved_keywords=None` 表示关闭跨稿闸（兼容旧测试/单款调用）；传集合（即使空集）表示开启。
+- **稿内品类中心词上限（2026-12-21 新增）**：
+  - `HL_CATEGORY_NOUN_CAP=2`：同一品类名词（legging/tight/pant/trouser/jogger/jegging/pyjama 等，词干归一）在一条亮点的**关键词槽**最多 2 次；标题的 1 次不合并计数。
+  - 计数与拦截在 DFS `_kw_blocked(..., noun_counts)` 内，递归回溯维护。
+  - 提取函数 `highlight_category_nouns(phrase)`；注意 `short` 等歧义词不计入，避免“short sleeve”误判。
+
+### 6.4 无关键词属性收尾组（长度补足）
+
+当品类词上限/关键词供给使关键词轮差几个字符到 110 时，允许**最多一个**纯属性收尾组：
+
+- 形态为 1–2 个属性、**不带关键词**，因此不新增品类名词、不引入易漂移的替代品类词（如紧身打底裤硬换 joggers/pajamas）。
+- 收尾属性必须通过 `fill_attr_standalone()` 白名单（腰头/口袋/控制/提臀/裤长/裤脚/抽绳/版型/面料名词等**可独立成卖点**的名词性短语）。
+- `fleece lined / printed / thermal / breathable` 等必须后接 garment 名词的裸修饰词**不能单独收尾**，否则会出现 `..., elasticated waist printed` 的悬空感。
+- 收尾组复用属性根不重叠、槽位不冲突、`used_attr` 不重复等规则；返回 `groups[].keyword == ""` 与 `attr_fill_rounds`。
+- 没有合法收尾属性且长度不足时，短稿转人工并给具体原因，不硬凑。
+
+### 6.5 一致性与事实闸
+
+关键词/属性候选在入池前经过（见 `compose_highlight._phrase_ok` 与 `fact_compose_v150`）：
+
+- 材质冲突 `_material_conflict`、节日冲突 `_holiday_conflict`、品类冲突 `_category_conflict`、图案冲突 `_pattern_conflict`、颜色策略、版型策略；
+- 悬空残词 `_dangling_phrase`（如 `fleece lined size`）、精确尺码码 `_exact_size_phrase`；
+- 标签/事实相关性排序 `tag_match_score`、`_fact_hits`，真实词行优先于合成兜底。
+
+### 6.6 返回结构（compose_highlight）
+
+常用键：`ok, highlight, groups[{attributes,keyword}], chars, issues, review, composition, rounds, attr_fill_rounds, category_noun_cap, category_noun_counts, keyword_pool, keyword_available, longtail_pool, shared_pool, longtail_available, shared_available, cross_sku_blocked, combo_rejected, combo_signature`。
+
+- `combo_rejected` 是 DFS 对撞回组合的**枚举尝试次数**，不是失败父体数，也不是“被占用词数”，对外报告不得直接当缺口解读。
+- 短稿归因必须区分：真跨稿拦截（`cross_blocked_norms>0`）、无可用词、品类上限后缺中心词/可收尾属性、纯长度编排；词库全是共享短词（`longtail_pool=0`）不等于“长尾被别人占满”。
+
+---
+
+## 7. 局域网共享与在线更新（预留）
+
+- `app/lan/word_repo.py`：只读词库仓储；`server.py`：局域网 HTTP 只读服务；`updater.py`：在线更新器骨架。设计与接口见 `docs/局域网共享与在线更新预留.md`。
+- 目标：局域网客户端按国家/类目/键值读取主机 SQLite 词库；主机词库 30 天刷新；通过 Git 远程（Gitee/GitHub）拉取程序更新。**这些目前是骨架，未完成鉴权、打包与真实更新闭环。**
+
+---
+
+## 8. 多站点 / 类目就绪状态（2026-12-21）
+
+| 站点/类目 | 商品 | 本地词库 | 西柚 KV | 状态 |
+|---|---|---|---|---|
+| UK 女士保暖裤 | 有（约 1304 SKU = 41 父体 + 颜色尺码子体） | 有（约 3133 行） | 有（keyword/longtail，attribute 曾为 0） | 可离线复算，主调试类目 |
+| UK 外套 | 主库无外套 SKU，需真实源表 | 约 3305 行 | 无 | 等商品源表 |
+| UK 睡衣 | 未导入主库、无独立商品（`data/uk_pyjamas` 有文件） | 待导入 | 无 | 等导入与商品确认 |
+| DE/FR/IT | 无 | 无 | 无 | 等商品、本地词库与首次西柚拉词 |
+
+用户要求“缺词库/缺源表直接说明”，不要用别的类目词硬凑。
+
+---
+
+## 9. Git 与协作
+
+- 分支：`master`。
+- 远程：
+  - Gitee `origin`：`https://gitee.com/JXXJSZX/jszx-title-generation.git`
+  - GitHub `github`：`https://github.com/pengkkun/jszx.git`
+- 本机便携 Git：`C:\Users\Administrator\AppData\Local\Programs\MinGit\cmd\git.exe`（可能未加入 PATH）。
+- 提交身份：`JXXJSZX <JXXJSZX@users.noreply.gitee.com>`；`core.quotepath=false`、`core.autocrlf=false`。
+- 凭据/token 存 Windows 凭据管理器；**严禁把 PAT、MCP token、数据库、商品源表、含隐私的截图写入提交或文档**。GitHub 远程为公开仓库，提交前检查 `git status` 与 `.gitignore`。
+- 未配置“一条命令双推”，需要分别 `git push origin master` 与 `git push github master`。
+- 提交信息建议沿用中文短句 + 版本/任务号（如 `v150: 亮点品类词上限与名词性属性收尾组`）。
+
+---
+
+## 10. 给接手 AI 的工作守则
+
+1. **先读真实代码与数据，不凭记忆行号改。** 本文件的函数/常量可能随提交变化；用搜索定位并读上下文。
+2. **口径冲突或改变用户已定结构时，先给数据与选项让用户拍板**，不要擅自放宽长度、删关键词槽或改埋词位置。用户对“读错规则”非常敏感。
+3. **区分两类 Listing 业务**：
+   - 本仓库的**服装标题/亮点是本地确定性组装生成**，允许按规则拼装；
+   - 用户另有**非服装 Listing（烤盘等）业务**，其标题/描述/五点要求从标题表定稿**逐字搬运**，不得重新生成或自行塞词，埋词只走后台 Search Terms 与受控属性槽。两套偏好不要混用。
+4. **UK 上架表列映射按每批 Template 第 4/5 行实际表头重新定位**，禁止套用上一批品类列号；固定合规值、父体清空项、无变体单品判定等以用户当批模板与历史确认为准。
+5. 学习/核验阶段**不得擅自修改用户原始参考表、源数据表、E 盘词表**；产出写到交付目录并另存。
+6. 成本敏感：优先本地规则与词库，减少 LLM token；任何云端批量调用前说明量级。
+7. 改动 v150/worker 后至少跑第 2 节相关测试；大范围失败先比对基线。离线 P0 复验按父体去重，并统计长度达标率、稿内/跨稿词重复、组合签名、转人工原因。
+8. 报告数字要可复算：区分“枚举/尝试次数”和“父体失败数”，区分“词库无长尾”和“长尾被跨稿占用”，不把编排问题误诊为缺词。
+9. 不自动推送、不自动删除用户文件、不自动改远程设置；提交/推送按用户当轮明确指令。
+
+---
+
+## 11. 当前已知问题与下一步（截至本文）
+
+- **标题侧跨父体撞稿（任务 #49 剩余）**：历史基线存在多组完全相同标题与高词根 Jaccard 相似；亮点侧已做共享词豁免 + 长尾独占 + 组合签名唯一 + 稿内名词上限，标题侧尚未做批次占用/差异标签强制入题。标题核心品类词必然重复与整句撞稿的边界需用户确认。
+- **亮点组内语序与属性相关性（任务 #59）**：仍可见 `elasticated waist printed ... leggings` 这类修饰顺序生硬，以及 `waterproof`、`lace trim`、`petite`、`wide legged` 等可能与具体商品事实不符的属性；需在排序/事实一致性层治理，而非跨稿去重层。
+- **节日缺口**：个别万圣节款（如 `SCN250908501`）标题含节日词但亮点节日候选不足，转人工；需补节日关键词或调整标题→亮点逐字复制闸。
+- **性能**：组合门控在 DFS 中会产生大量 `combo_rejected` 枚举计数；离线约数秒/父体，worker 实时单条延迟未实测，必要时在关键词集合/轮次层提前剪枝或缓存可行性。
+- **占用持久化**：worker 的跨父体占用仅进程内单次任务有效；重启、补跑、跨任务不记忆，是否从 `drafts.assigned.selected_composition` 恢复或落批次表未定。
+- **类目/国家扩展**：外套等商品源表、睡衣词库导入、DE/FR/IT 词库与西柚首次拉词均待补。
+- **未提交历史**：本文档对应的 v150 名词上限/属性收尾/combo 与测试为 2026-12-21 工作区改动，提交后以 Git 记录为准。
+
+---
+
+## 12. 最快上手路径（建议阅读顺序）
+
+1. 本文档第 1、5、6 节。
+2. `app/short_pair_v150.py`：常量区 → `compose_title` → `compose_highlight`（含 `_kw_blocked`、`dfs`、`_emit`）。
+3. `app/worker.py`：`_process_short_pair` 与 `_commit_hl_keywords` / `_reserved_hl_*`。
+4. `app/fact_compose_v150.py` 的 `build_slots` 与 `app/bottoms_vocab_v150.py`。
+5. `tests/test_v150_*.py`：把已确认口径当作可执行规格阅读。
+6. 需要词库/存储时再看 `app/store.py`、`app/title_cycle.py`、`app/xiyou_system.py`。
