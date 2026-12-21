@@ -150,7 +150,7 @@ rows = category_rows(store.keywords(), "UK女士保暖裤")  # 2026-12 约 3133 
 2. **类目与词库范围**：`selected_keyword_category` 决定 `category_rows` 取词；合并西柚系统词（开关开启时）。
 3. **标签与事实**：
    - 视觉标签（可选，图片模型）+ 中文名解析 + 事实词典；
-   - `fact_compose_v150.build_slots(rows, product, tags, category)` 产出 `attributes / tails`、`facts`、`color_policy`、`fit_policy`、`fact_roots`。
+   - `fact_compose_v150.build_slots(rows, product, tags, category)` 产出 `attributes / tails`、`facts`、`color_policy`、`fit_policy`、`claim_policy`、`fact_roots`。
 4. **标题**：`short_pair_v150.compose_title(...)`，目标 **65–75 字符**，双精准长尾或单精准长尾，节日款必须含对应节日词（只校验最终选中标题，搜索中间候选不得残留 issue）。
 5. **亮点**：`short_pair_v150.compose_highlight(...)`，规则见第 6 节。
 6. **落库与占用**：worker `_process_short_pair` 调 `run_tagged_pair`；仅 `mechanical_pass` 时保存草稿并把“非共享长尾 + 关键词组合签名”提交到**进程内**占用桶（`_used_hl_keywords` / `_used_hl_combos`，按类目隔离）。重启/跨任务不记忆，失败稿不占用。
@@ -168,7 +168,7 @@ rows = category_rows(store.keywords(), "UK女士保暖裤")  # 2026-12 约 3133 
 
 - 长度 `TITLE_LO=65`、`TITLE_HI=75`。
 - 结构为双精准长尾或单精准长尾，长尾必须精准符合当前商品；核心品类词（如 leggings）标题出现 1 次即可，避免重复堆砌。
-- 节日/材质/图案/颜色/版型/尺码等受对应一致性闸约束；节日缺失 issue 只能基于**最终返回标题**生成。
+- 节日/材质/图案/颜色/版型/尺码等受对应一致性闸约束；功能与显著细节宣称（防水/蕾丝/抽绳等）需中文名证据（见 6.5）；节日缺失 issue 只能基于**最终返回标题**生成。
 
 ### 6.2 亮点长度与轮次
 
@@ -206,6 +206,8 @@ rows = category_rows(store.keywords(), "UK女士保暖裤")  # 2026-12 约 3133 
 关键词/属性候选在入池前经过（见 `compose_highlight._phrase_ok` 与 `fact_compose_v150`）：
 
 - 材质冲突 `_material_conflict`、节日冲突 `_holiday_conflict`、品类冲突 `_category_conflict`、图案冲突 `_pattern_conflict`、颜色策略、版型策略；
+- **版型默认与裤型冲突（2026-12-21 #59）**：`fit_policy` 在 `slim` 之外新增 `fitted_default`——中文名命中打底裤/紧身裤/小脚/铅笔/鲨鱼/芭比/瑜伽裤/裤袜等，或“打底”与裤类名词共现（可被“保暖/长裤”等词隔开，如“打底保暖裤”），且无阔腿/宽腿/直筒/喇叭/微喇/宽松等反证时，`block_loose=True`；`_fit_conflict` 拦截 `loose/baggy/flare/bootcut/boyfriend` 以及 `wide/straight` 与 `leg/legged/fit` 共现的裤型短语。明确宽松款（如睡裤“宽松大码”）`loose=True`，不拦。裸 `wide waistband` 不算阔腿。
+- **证据宣称闸 `_claim_conflict` + `claim_policy`（2026-12-21 #59）**：`fact_compose_v150.CLAIM_RULES` 定义需中文名证据的词（当前 `waterproof` 防水/防雨/泼水、`lace` 蕾丝/花边、`drawstring` 抽绳）；无证据时其英文术语进入 `claim_policy['unsupported_terms']`，标题过滤链与亮点 `_phrase_ok`（属性池 + 关键词池）统一拦截。多词术语按 `_roots` 词干**子集**匹配，共享泛词（如单独 water）不误伤；中文名出现对应证据即豁免该词。新增“需证据宣称”只改 `CLAIM_RULES`。
 - 悬空残词 `_dangling_phrase`（如 `fleece lined size`）、精确尺码码 `_exact_size_phrase`；
 - 标签/事实相关性排序 `tag_match_score`、`_fact_hits`，真实词行优先于合成兜底。
 
@@ -271,12 +273,12 @@ rows = category_rows(store.keywords(), "UK女士保暖裤")  # 2026-12 约 3133 
 ## 11. 当前已知问题与下一步（截至本文）
 
 - **标题侧跨父体撞稿（任务 #49 剩余）**：历史基线存在多组完全相同标题与高词根 Jaccard 相似；亮点侧已做共享词豁免 + 长尾独占 + 组合签名唯一 + 稿内名词上限，标题侧尚未做批次占用/差异标签强制入题。标题核心品类词必然重复与整句撞稿的边界需用户确认。
-- **亮点组内语序与属性相关性（任务 #59）**：仍可见 `elasticated waist printed ... leggings` 这类修饰顺序生硬，以及 `waterproof`、`lace trim`、`petite`、`wide legged` 等可能与具体商品事实不符的属性；需在排序/事实一致性层治理，而非跨稿去重层。
+- **亮点组内语序与属性相关性（任务 #59，第一轮已落地，仍有剩余）**：已修版型自相矛盾（贴身默认 + `straight/wide/bootcut/flare` 闸）与无证据 `waterproof/lace/drawstring`；UK 保暖裤 41 父体重跑后这些词仅保留在有明确宽松依据的睡裤款，亮点仍全部 115 字符、40 commit、0 硬缺口，测试见 `tests/test_v150_fit_claim_relevance.py`。**未做/待拍板**：① 词库长尾短语**内部**词序（如 `elasticated waist printed ...`）为保留检索命中而原样使用，未做改写，若要模板化重排需用户确认改写埋词风险；② 跨组同根属性重复（多组 `fleece/waist`、关键词 `lined` 与收尾 `lining`）目前只走排序软惩罚，是否设“属性跨组重复上限”需用户定口径；③ `petite/tall/pockets` 等可能因中文名漏写而误杀/漏放的细节词暂未纳入证据闸，按真实误配反馈再扩 `CLAIM_RULES`。
 - **节日缺口**：个别万圣节款（如 `SCN250908501`）标题含节日词但亮点节日候选不足，转人工；需补节日关键词或调整标题→亮点逐字复制闸。
 - **性能**：组合门控在 DFS 中会产生大量 `combo_rejected` 枚举计数；离线约数秒/父体，worker 实时单条延迟未实测，必要时在关键词集合/轮次层提前剪枝或缓存可行性。
 - **占用持久化**：worker 的跨父体占用仅进程内单次任务有效；重启、补跑、跨任务不记忆，是否从 `drafts.assigned.selected_composition` 恢复或落批次表未定。
 - **类目/国家扩展**：外套等商品源表、睡衣词库导入、DE/FR/IT 词库与西柚首次拉词均待补。
-- **未提交历史**：本文档对应的 v150 名词上限/属性收尾/combo 与测试为 2026-12-21 工作区改动，提交后以 Git 记录为准。
+- **提交状态**：v150 名词上限/属性收尾/combo、跨稿测试与本交接文档已在提交 `60e4b3b` 推送 Gitee 与 GitHub；任务 #59 的版型默认/证据宣称闸及 `tests/test_v150_fit_claim_relevance.py` 为其后的工作区改动，以最新 Git 提交记录为准。
 
 ---
 

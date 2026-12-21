@@ -613,10 +613,33 @@ def _fit_conflict(phrase: str, policy: dict | None) -> bool:
     if policy.get('block_loose'):
         if toks & _FIT_LOOSE_WORDS:
             return True
-        if 'wide' in toks and ({'leg', 'legged'} & toks):
+        # "wide leg" / "straight fit" are leg-shape claims; the bare adjectives
+        # alone (e.g. a "wide waistband" detail) are not.
+        if ({'wide', 'straight'} & toks) and (
+                {'leg', 'legged', 'fit'} & toks):
             return True
     if policy.get('block_slim') and (toks & _FIT_SLIM_WORDS):
         return True
+    return False
+
+
+def _claim_conflict(phrase: str, policy: dict | None) -> bool:
+    """Block strong functional claims without matching product evidence.
+
+    The policy carries unsupported multi-word terms; each term matches only
+    when all of its content stems occur in the phrase, so a shared generic
+    token cannot trigger a false block.
+    """
+    if not policy:
+        return False
+    terms = policy.get('unsupported_terms') or ()
+    if not terms:
+        return False
+    roots = _roots(phrase)
+    for term in terms:
+        term_roots = _roots(term)
+        if term_roots and term_roots <= roots:
+            return True
     return False
 
 
@@ -838,7 +861,8 @@ def dedupe_title_phrase(t1: str, t2: str = '') -> str:
 
 def compose_title(tails: list[dict], tags: dict, color_policy: dict | None = None,
                   fact_roots: set[str] | None = None,
-                  fit_policy: dict | None = None) -> dict:
+                  fit_policy: dict | None = None,
+                  claim_policy: dict | None = None) -> dict:
     """Pick two complementary sourced longtails and join into the 65–75 title.
 
     First longtail carries the female audience word; the second targets a
@@ -852,6 +876,7 @@ def compose_title(tails: list[dict], tags: dict, color_policy: dict | None = Non
              and not _pattern_conflict(r['phrase'], tags)
              and not _color_conflict(r['phrase'], color_policy)
              and not _fit_conflict(r['phrase'], fit_policy)
+             and not _claim_conflict(r['phrase'], claim_policy)
              and not _dangling_phrase(r['phrase'])
              and not _exact_size_phrase(r['phrase'])]
     audience = [r for r in tails if _roots(r['phrase']) & AUDIENCE_ROOTS]
@@ -956,6 +981,7 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
                      color_policy: dict | None = None,
                      fact_roots: set[str] | None = None,
                      fit_policy: dict | None = None,
+                     claim_policy: dict | None = None,
                      title_text: str = '',
                      reserved_keywords: list[str] | set[str] | tuple[str, ...] | None = None,
                      reserved_combos: list | set | tuple | None = None,
@@ -981,6 +1007,7 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
                 and not _pattern_conflict(phrase, tags)
                 and not _color_conflict(phrase, color_policy)
                 and not _fit_conflict(phrase, fit_policy)
+                and not _claim_conflict(phrase, claim_policy)
                 and not _dangling_phrase(phrase)
                 and not _exact_size_phrase(phrase))
 
@@ -1538,7 +1565,8 @@ def build_slots(rows: list[dict], product: dict, tags: dict,
     """
     pool, snap, stats = _pool(rows, product)
     from .fact_compose_v150 import (extract_extended_facts, build_synthetic_rows,
-                                    color_policy, fit_policy, fact_english_terms)
+                                    color_policy, fit_policy, claim_policy,
+                                    fact_english_terms)
     facts = extract_extended_facts(product, category)
     syn = build_synthetic_rows(tags, facts)
     pool = pool + syn['attributes'] + syn['tails']
@@ -1547,6 +1575,7 @@ def build_slots(rows: list[dict], product: dict, tags: dict,
     return slots, snap, {'facts': facts, 'synthetic': syn, 'pool': pool,
                          'color_policy': color_policy(facts),
                          'fit_policy': fit_policy(facts),
+                         'claim_policy': claim_policy(facts),
                          'fact_roots': fact_roots}
 
 
@@ -1598,12 +1627,13 @@ def run_tagged_pair(cfg, product: dict, rows: list, *, backend: str = 'deepseek'
         facts = extra['facts']
         color_policy = extra['color_policy']
         fit_policy = extra['fit_policy']
+        claim_policy = extra['claim_policy']
         fact_roots = extra['fact_roots']
         tcomp = compose_title(slots['tails'], tags, color_policy, fact_roots,
-                             fit_policy=fit_policy)
+                             fit_policy=fit_policy, claim_policy=claim_policy)
         hcomp = compose_highlight(slots['attributes'], slots['tails'], tcomp['roots'],
                                   tags, color_policy=color_policy, fact_roots=fact_roots,
-                                  fit_policy=fit_policy,
+                                  fit_policy=fit_policy, claim_policy=claim_policy,
                                   title_text=tcomp.get('title', ''),
                                   reserved_keywords=reserved_keywords,
                                   reserved_combos=reserved_combos)

@@ -122,26 +122,81 @@ def color_policy(facts: dict) -> dict | None:
     return {'known': False, 'allow': set()}
 
 
+# A leggings category name defaults to a fitted leg shape even when it does
+# not literally say 紧身/修身. This is only a conflict-blocking prior: it never
+# generates a "slim fit" phrase by itself. Any explicit loose/straight/wide cut
+# in the name disables the default.
+FITTED_CATEGORY_HINTS = (
+    '打底裤', '紧身裤', '小脚裤', '铅笔裤', '鲨鱼裤', '芭比裤',
+    '瑜伽裤', '连裤袜', '裤袜', '一体裤',
+)
+# "打底" separated from 裤 by warmth words (打底保暖裤/打底长裤) still names a
+# fitted legging; it only counts when a trouser/legging noun is also present so
+# a base-layer top (打底衫) in another category is not affected.
+FITTED_BASE_HINT = '打底'
+TROUSER_NOUN_HINTS = ('裤', 'legging', 'tight')
+LOOSE_SHAPE_HINTS = (
+    '阔腿', '宽腿', '直筒', '喇叭', '微喇', '宽松', '哈伦', '老爹裤',
+)
+
+# Claims / distinctive details that bank phrases must not assert unless the
+# Chinese product name carries matching evidence. Generic bank keywords must
+# not make a thermal legging waterproof, lace-trimmed or drawstring-waisted.
+CLAIM_RULES = [
+    ('waterproof',
+     ('防水', '防雨', '防泼水', '拒水', '泼水'),
+     ('waterproof', 'water resistant', 'water-resistant',
+      'water repellent', 'water-repellent')),
+    ('lace',
+     ('蕾丝', '花边', '镂花边'),
+     ('lace',)),
+    ('drawstring',
+     ('抽绳', '抽带', '束绳'),
+     ('drawstring',)),
+]
+
+
 def fit_policy(facts: dict) -> dict:
     """Fit / plus-size consistency policy from observed name + size facts.
 
-    Opposing leg shapes are blocked only when the name commits to one side
-    (slim XOR loose); a name mentioning both keeps both. Plus-size wording is
-    allowed only with a Chinese plus clue or an observed XXL-and-up size run,
-    so regular-size items never pick an unsupported ``plus size`` phrase.
+    Opposing leg shapes are blocked only when the item commits to one side
+    (slim XOR loose), or when it belongs to a fitted-by-default leggings
+    category with no loose-shape counter-evidence. A name mentioning both
+    keeps both. Plus-size wording is allowed only with a Chinese plus clue or
+    an observed XXL-and-up size run, so regular-size items never pick an
+    unsupported ``plus size`` phrase.
     """
     feats = {f.get('value') for f in facts.get('features', [])
              if isinstance(f, dict)}
     slim = 'slim' in feats
-    loose = ('loose' in feats) or ('wide_leg' in feats)
+    loose = (('loose' in feats) or ('wide_leg' in feats)
+             or bool(facts.get('loose_shape')))
+    fitted_default = bool(facts.get('fitted_default'))
     allow_plus = ('plus' in feats) or bool(facts.get('size_plus'))
     return {
         'slim': slim,
         'loose': loose,
-        'block_loose': slim and not loose,
+        'fitted_default': fitted_default,
+        'block_loose': (slim or fitted_default) and not loose,
         'block_slim': loose and not slim,
         'allow_plus': allow_plus,
     }
+
+
+def claim_policy(facts: dict) -> dict:
+    """English claim phrases blocked without matching Chinese evidence.
+
+    ``unsupported_terms`` are multi-word surface forms; the composer matches
+    them as complete stem subsets so a shared generic word (e.g. ``water``)
+    alone never trips the gate.
+    """
+    supported = set((facts.get('claims') or {}))
+    unsupported: list[str] = []
+    for cid, _zh, english_terms in CLAIM_RULES:
+        if cid not in supported:
+            unsupported.extend(english_terms)
+    return {'supported': sorted(supported),
+            'unsupported_terms': tuple(dict.fromkeys(unsupported))}
 
 
 def _hit(text: str, needles) -> str:
@@ -190,6 +245,27 @@ def extract_extended_facts(product: dict, category_name: str = '') -> dict:
             facts['season_en'] = en
             evidence['season'] = hit
             break
+
+    loose_shape_hit = _hit(text, LOOSE_SHAPE_HINTS)
+    if loose_shape_hit:
+        facts['loose_shape'] = True
+        evidence['loose_shape'] = loose_shape_hit
+    fitted_hit = _hit(text, FITTED_CATEGORY_HINTS)
+    if not fitted_hit and FITTED_BASE_HINT in text and (
+            '裤' in text or any(h in text_l for h in ('legging', 'tight'))):
+        fitted_hit = FITTED_BASE_HINT
+    if fitted_hit and not loose_shape_hit:
+        facts['fitted_default'] = True
+        evidence['fitted_default'] = fitted_hit
+
+    claims: dict[str, str] = {}
+    for cid, needles, _en in CLAIM_RULES:
+        hit = _hit(text, needles)
+        if hit:
+            claims[cid] = hit
+    if claims:
+        facts['claims'] = claims
+        evidence['claims'] = ','.join(claims.values())
 
     # Structured size run is independent of the Chinese name. XXL / 2XL and up
     # is observed evidence for plus-size wording; a lone XL stays regular.
