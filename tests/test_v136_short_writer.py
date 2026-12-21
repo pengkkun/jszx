@@ -84,3 +84,36 @@ def test_holiday_theme_observed_in_garment_type_facts():
         'confidence':'high','evidence':'Photo shows Santa, reindeer and tree motifs.'}}
     r=audit(o)
     assert not any('节日' in x for x in r['issues']), r['issues']
+
+
+def test_ai_only_receives_combined_bank_and_does_not_assemble(tmp_path):
+    from app.lan.word_repo import ManagedWordRepository
+    from app.xiyou_system import set_words
+    store = Store(tmp_path/'studio.db')
+    repo = ManagedWordRepository(tmp_path/'xiyou.db', '')
+    set_words(repo._store, 'UK裤子', 'keyword', ['thermal leggings'])
+    product = dict(P, selected_keyword_category='UK女士保暖裤')
+    with patch('app.short_writer_v136.prepare_images_for_vision', return_value=([IMG], ['ok'], [])), \
+         patch('app.short_writer_v136.chat', return_value=json.dumps(OBJ)) as call, \
+         patch('app.ai_experiment_v136.run_program') as program:
+        report = run_comparison(AIConfig(api_key='mock'), product, ROWS, store, ('B',), repo)
+    program.assert_not_called()
+    call.assert_called_once()
+    messages = call.call_args.args[1]
+    assert 'prefer rows whose sources include xiyou_system' in messages[0]['content']
+    sent = json.loads(messages[1]['content'][0]['text'])['complete_selected_bank']
+    assert sent == report['selected_bank_snapshot']
+    assert {r['phrase'] for r in sent} == {'thermal leggings', ROWS[0]['phrase']}
+    assert report['xiyou']['category'] == 'UK裤子' and report['xiyou']['count'] == 1
+    assert report['results']['B']['title'] == OBJ['title']
+    assert report['results']['B']['highlight'] == OBJ['highlight']
+    assert not store.drafts()
+
+
+def test_missing_requested_xiyou_stops_before_paid_ai(tmp_path):
+    import pytest
+    from app.lan.word_repo import ManagedWordRepository
+    repo = ManagedWordRepository(tmp_path/'xiyou.db', '')
+    with patch('app.short_writer_v136.chat') as call, pytest.raises(ValueError, match='MCP'):
+        run_comparison(AIConfig(api_key='mock'), P, ROWS, Store(tmp_path/'studio.db'), ('B',), repo)
+    call.assert_not_called()

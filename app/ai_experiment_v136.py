@@ -201,13 +201,20 @@ def run_program(cfg,product,rows,store,branch):
     issues=final_result_issues(title,assigned,issues)
     return {'mode':'A_程序组合','title':title,'characters':len(title or ''),'issues':issues,'mechanical_pass':bool(title) and not any(str(x).startswith('错误：') for x in issues),'assigned':assigned,'bank_count':len(rows),'historical_example_ids':[x['id'] for x in examples_for(branch)],'review_status':'实验稿，不写入正式草稿'}
 
-def run_comparison(cfg,product,rows,store,modes=('A','B')):
+def run_comparison(cfg,product,rows,store,modes=('A','B'),word_repo=None):
     category=product['selected_keyword_category'];branch=branch_for(category);locale=product.get('attributes',{}).get('site_locale','en_GB')
     from .winter_category_v101 import CATEGORIES
     supported=set(CATEGORIES)|{'UK女士保暖裤','UK女士外套','UK女士睡衣','UK女士卫衣'}
     if category not in supported or branch not in BRANCH_PROMPTS or locale!='en_GB':raise ValueError('实验版仅支持现有英国四品类；不冒充已完成其他站点的事实规则')
     if cfg.demo or not cfg.api_key:raise ValueError('请先配置真实API，关闭演示模式')
+    xiyou = None
+    if word_repo is not None:
+        from .shared_bank import supplement
+        rows, key, count, status = supplement(rows, word_repo, category, locale)
+        xiyou = {'category': key, 'count': count, 'expires_at': status['expires_at']}
     output={'sku':product['sku'],'category':category,'locale':locale,'rule_revision':'v136_short_pair_65_75_120_125','bank_count':len(rows),'role_record_count':len(snapshot(rows)),'bank_sha256':hashlib.sha256(stable_json(snapshot(rows)).encode()).hexdigest(),'results':{}}
+    if xiyou:
+        output['xiyou'] = xiyou
     output['selected_bank_snapshot']=snapshot(rows)
     from .llm import reset_balance_block
     reset_balance_block(cfg)

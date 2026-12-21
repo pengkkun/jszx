@@ -586,10 +586,10 @@ class MainWindow(QMainWindow):
         self.exp_sku.setText(selected[0])
 
     def exp_choose_scope(self):
-        scope=self.choose_batch_categories(allow_system=False)
+        scope=self.choose_batch_categories(experiment=True)
         if scope is not None:
             self.exp_scope=scope
-            self.exp_scope_label.setText('已选：'+', '.join(scope[0])+' | '+str(len(scope[2]))+' 份源词库')
+            self.exp_scope_label.setText('已选：'+', '.join(scope[0])+' | '+str(len(scope[2]))+' 份源词库'+(' + 西柚' if scope[3] else ''))
 
     def exp_run(self,modes):
         from .ai_experiment_v136 import run_comparison
@@ -603,7 +603,7 @@ class MainWindow(QMainWindow):
         if key is None:self.warn('未找到商品','请先导入商品表。');return
         if self.exp_scope is None:self.exp_choose_scope()
         if self.exp_scope is None:return
-        cats,fallback,ids,_use_xiyou=self.exp_scope
+        cats,fallback,ids,use_xiyou=self.exp_scope
         category=cats[0]
         if not branch_for(category) or category_locale(category,fallback)!='en_GB':self.warn('实验类目未支持','当前仅支持英国四品类。');return
         rows=self.store.keywords_from_libraries(ids,category)
@@ -619,7 +619,14 @@ class MainWindow(QMainWindow):
         detail='将向所配置的AI服务发送当前商品图片及字段。'
         if 'A' in modes:detail+=' A使用原正式生成流程。'
         if 'B' in modes:detail+=f' B发送全部 {len(rows)} 条选定词库记录、规则及范例。'
+        if use_xiyou:
+            detail+=' 本次还将合并西柚词库，缺少有效数据时会消耗西柚额度。获取失败将停止实验。'
         if QMessageBox.question(self,'开始付费实验',detail+' 确认运行 '+ '/'.join(modes)+'？')!=QMessageBox.StandardButton.Yes:return
+        try:
+            repo = self.bank_settings.start() if use_xiyou else None
+        except (OSError, ValueError) as exc:
+            self.warn('西柚词库不可用', str(exc))
+            return
         self.exp_running=True;self.exp_result=None;self.exp_save.setEnabled(False);self.exp_learn.setEnabled(False)
         for b in (self.exp_a,self.exp_b,self.exp_ab):b.setEnabled(False)
         for t in (self.exp_a_text,self.exp_b_text):t.clear()
@@ -630,13 +637,15 @@ class MainWindow(QMainWindow):
                 result=report['results'].get(mode)
                 if not result:widget.setPlainText('未运行');continue
                 widget.setPlainText(('机械审核通过，待人工核图' if result.get('mechanical_pass') else '未通过 / 未生成')+'\n字符：'+str(result.get('characters',0))+' | 耗时：'+str(result.get('elapsed_seconds',0))+'秒\nToken与缓存：'+json.dumps(result.get('usage',{}),ensure_ascii=False)+'\n\n'+str(result.get('title',''))+('\n\n亮点（'+str(result.get('highlight_characters',0))+'字符）：\n'+str(result.get('highlight','')) if mode=='B' else '')+'\n\n审核问题：\n'+'\n'.join(map(str,result.get('issues',[])))+'\n\n人工复核提示：\n'+'\n'.join(map(str,result.get('warnings',[])))+'\n\nAI自报拆解及来源：\n'+json.dumps(result.get('assigned',{}),ensure_ascii=False,indent=2,default=str))
-            self.exp_status.setText('实验完成：'+key+'；两种结果均未写入正式草稿。');self.exp_save.setEnabled(True)
+            bank = report.get('xiyou') or {}
+            info = f" · {bank['category']} {bank['count']} 条，合并后 {report['bank_count']} 条" if bank else ''
+            self.exp_status.setText('实验完成：'+key+info+'。未写入正式草稿。');self.exp_save.setEnabled(True)
             self.exp_learn.setEnabled(bool(report['results'].get('B',{}).get('mechanical_pass')))
         def finish():
             self.exp_running=False
             for b in (self.exp_a,self.exp_b,self.exp_ab):b.setEnabled(True)
             if self.exp_result is None:self.exp_status.setText('实验未完成，请检查错误信息。')
-        job=BackgroundCall(run_comparison,cfg,group,rows,self.store,modes,parent=self)
+        job=BackgroundCall(run_comparison,cfg,group,rows,self.store,modes,repo,parent=self)
         self.background.append(job);job.done.connect(done);job.fail.connect(lambda e:self.warn('实验失败',e));job.finished.connect(finish)
         job.finished.connect(lambda:self.background.remove(job) if job in self.background else None);job.start()
 
@@ -1135,7 +1144,7 @@ class MainWindow(QMainWindow):
             return
         wordbank_ui.configure(self)
 
-    def choose_batch_categories(self, allow_system=True):
+    def choose_batch_categories(self, allow_system=True, *, experiment=False):
         """Choose ONE writing policy but MULTIPLE source Excel libraries."""
         libraries=self.store.libraries()
         libraries=[x for x in libraries if x.get('word_count',0)>0]
@@ -1203,8 +1212,9 @@ class MainWindow(QMainWindow):
             try:
                 key = bank_category(target.currentData(), fallback.currentData())
                 sys_chk.setEnabled(allow_system)
+                failure = '失败时停止实验。' if experiment else '失败时提示并仅使用上传词库。'
                 sys_status.setText(f'西柚分库：{key[:2]} → {key[2:]}。确认生成后先查库，空库或满 30 天时'
-                                   f'自动查询 {len(seeds_for(key))} 页，消耗主机额度。失败时提示并仅使用上传词库。')
+                                   f'自动查询 {len(seeds_for(key))} 页，消耗主机额度。{failure}')
             except ValueError as exc:
                 sys_chk.setEnabled(False)
                 sys_status.setText(str(exc))

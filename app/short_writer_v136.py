@@ -120,6 +120,10 @@ def reference_material(product,rows,branch,*,memory=None,store=None):
     approved=approved_pairs(store,product['selected_keyword_category'],product.get('attributes',{}).get('site_locale','en_GB'),product['sku'])
     branch_prompt=BRANCH_PROMPTS[branch].replace(' Top is a UK outerwear-only final fallback and never a normal core.','')
     system=COMMON+'\nCATEGORY OBSERVATION: '+branch_prompt+'\nOPTIONAL OBSERVATION MEMORY:\n'+'\n'.join(cards)
+    if any('xiyou_system' in row['sources'] for row in bank):
+        system += ('\nFor equally relevant terms, prefer rows whose sources include xiyou_system. '
+                   'The bank covers the whole category. Only use terms matching the actual garment '
+                   'and supported by the current product. Never treat a search term as evidence.')
     return bank,cards,refs,approved,system
 
 def run_short(cfg,product,rows,branch,*,memory=None,store=None,max_attempts=3):
