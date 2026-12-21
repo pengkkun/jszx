@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
 from . import RELEASE_VERSION
 from .image_sheet_v087 import import_image_updates, validate_image_updates
 from .store import Store
+from .shared_bank import BankSettings
+from . import wordbank_ui, pair_contract
 from .excel_io import import_products,import_keywords,export_template
 from .keywords import rank_keywords
 from .llm import AIConfig,chat
@@ -218,6 +220,13 @@ class MainWindow(QMainWindow):
         self.build_jobs();self.build_reviews();self.build_export();self.build_settings();self.build_ai_experiment()
         self.statusBar().showMessage('就绪 · 请先导入商品、关键词并配置 AI 服务')
         self.load_settings();self.refresh_everything()
+        self.bank_settings = BankSettings(self.store)
+        if self.bank_settings.mode == 'host':
+            try:
+                self.bank_settings.start()
+                self.set_status(f'西柚词库共享中，端口 {self.bank_settings.port}')
+            except (OSError, ValueError) as exc:
+                self.set_status(f'西柚共享主机未启动，请检查词库设置：{exc}')
 
     def info(self,title,text):QMessageBox.information(self,title,str(text))
     def warn(self,title,text):QMessageBox.warning(self,title,str(text))
@@ -296,6 +305,8 @@ class MainWindow(QMainWindow):
         self.keyword_query=QLineEdit();self.keyword_query.setPlaceholderText('搜索词语、Excel来源、词库')
         self.keyword_query.textChanged.connect(self.refresh_keywords);row.addWidget(self.keyword_query)
         row.addWidget(button('显示全部词库',self.on_reset_keyword_tree))
+        row.addWidget(button('西柚词库管理',lambda: wordbank_ui.inspect_bank(self)))
+        row.addWidget(button('西柚与局域网设置',self.configure_bank))
         self.keyword_count=QLabel();row.addWidget(self.keyword_count);outer.addLayout(row)
         split=QSplitter(Qt.Orientation.Horizontal)
         self.keyword_tree=QTreeWidget()
@@ -426,7 +437,7 @@ class MainWindow(QMainWindow):
         self.highlight_edit.setObjectName('reviewTitle')
         self.highlight_edit.setMinimumHeight(64)
         self.highlight_edit.setMaximumHeight(90)
-        self.highlight_edit.setPlaceholderText('AI生成120–125字符亮点；两属性一关键词，词组之间用一个英文逗号加空格分隔，组内不用标点。')
+        self.highlight_edit.setPlaceholderText('亮点按所选模式校验；两属性一关键词，词组之间用一个英文逗号加空格分隔，组内不用标点。')
         v.addWidget(self.highlight_edit)
         self.highlight_edit.textChanged.connect(self.update_chars)
         detail_label=QLabel('关键词来源与规则检查')
@@ -575,7 +586,7 @@ class MainWindow(QMainWindow):
         self.exp_sku.setText(selected[0])
 
     def exp_choose_scope(self):
-        scope=self.choose_batch_categories()
+        scope=self.choose_batch_categories(allow_system=False)
         if scope is not None:
             self.exp_scope=scope
             self.exp_scope_label.setText('已选：'+', '.join(scope[0])+' | '+str(len(scope[2]))+' 份源词库')
@@ -1118,7 +1129,13 @@ class MainWindow(QMainWindow):
                 short=[j['id'],j['status'],j['total'],j['done'],j['failed'],j['created_at']]
                 for col,value in enumerate(short):self.dashboard_tasks.setItem(i,col,cell(value))
 
-    def choose_batch_categories(self):
+    def configure_bank(self):
+        if (self.worker and self.worker.isRunning()) or any(x.isRunning() for x in self.background):
+            self.warn('任务运行中','请等待当前任务结束后再更改词库连接')
+            return
+        wordbank_ui.configure(self)
+
+    def choose_batch_categories(self, allow_system=True):
         """Choose ONE writing policy but MULTIPLE source Excel libraries."""
         libraries=self.store.libraries()
         libraries=[x for x in libraries if x.get('word_count',0)>0]
@@ -1152,13 +1169,19 @@ class MainWindow(QMainWindow):
         for item in parents.values():item.setExpanded(True)
         for item in children.values():item.setExpanded(True)
         layout.addWidget(items,1)
-        layout.addWidget(QLabel('没有明确标注国家的词库使用以下语言：'))
+        layout.addWidget(QLabel('商品站点（类目已指定国家时自动锁定）：'))
         fallback=QComboBox();fallback.addItem('英国英语 (en_GB)','en_GB')
         fallback.addItem('德语 (de_DE)','de_DE');fallback.addItem('美国英语 (en_US)','en_US')
+        fallback.addItem('法语 (fr_FR)','fr_FR')
+        fallback.addItem('意大利语 (it_IT)','it_IT')
         layout.addWidget(fallback)
         def suggest_check(*args):
             category=target.currentData()
             if not category:return
+            locale = category_locale(category, '')
+            if locale:
+                fallback.setCurrentIndex(fallback.findData(locale))
+            fallback.setEnabled(not locale)
             # Only preselect books matching the chosen product category.
             # The user may freely check other source books as additional pools.
             for leaf,lib in all_leaf:
@@ -1166,90 +1189,28 @@ class MainWindow(QMainWindow):
         target.currentIndexChanged.connect(suggest_check)
         suggest_check()
 
-        # ---- 系统词库（来源：西柚洞察）：开关 / 30天有效期 / 立即找词 ----
-        from .xiyou_system import (system_enabled, set_system_enabled,
-                                   kv_status, fetch_category_kv, TTL_DAYS)
-        sys_chk=QCheckBox('加入系统词库（来源：西柚洞察）：同匹配度下优先选用，按“国家+类目”30天有效')
-        layout.addWidget(sys_chk)
-        sys_row=QHBoxLayout()
-        sys_status=QLabel('');sys_status.setWordWrap(True);sys_status.setObjectName('muted')
-        sys_row.addWidget(sys_status,1)
-        sys_sync_btn=QPushButton('立即找词 / 刷新')
-        sys_row.addWidget(sys_sync_btn)
-        layout.addLayout(sys_row)
-        url_row=QHBoxLayout()
-        url_edit=QLineEdit();url_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        url_edit.setPlaceholderText('西柚 MCP 链接（仅保存在本机；已配置可留空）')
-        try:url_edit.setText(self.store.setting('xiyou_mcp_url','') or '')
-        except Exception:url_edit.setText('')
-        url_row.addWidget(url_edit,1)
-        save_url_btn=QPushButton('保存链接')
-        url_row.addWidget(save_url_btn)
-        layout.addLayout(url_row)
-
-        def fmt_sys_status(st):
-            kw=st.get('keyword_count',0)
-            if st['status']=='active':
-                return (f"西柚系统词库有效：剩余 {st['days_left']} 天（至 {st['expires_at']}）；"
-                        f"关键词 {kw} / 长尾 {st['longtail_count']} / 属性 {st['attribute_count']}")
-            if st['status']=='expired':
-                return (f"西柚系统词库已过期 {-st['days_left']} 天（{st['expires_at']} 到期）；"
-                        "本次仍沿用存量，建议重新找词")
-            return f'西柚系统词库尚未找词（每次找词有效期 {TTL_DAYS} 天）'
+        from .xiyou_catalog import bank_category, seeds_for
+        sys_chk=QCheckBox('额外加入西柚洞察词库 · 同等相关性下优先使用')
+        sys_status=QLabel()
+        sys_status.setWordWrap(True)
+        if allow_system:
+            layout.addWidget(sys_chk)
+            layout.addWidget(sys_status)
+            layout.addWidget(button('西柚与局域网设置', self.configure_bank))
 
         def refresh_sys(*_):
-            cat=target.currentData()
-            if not cat:
-                sys_status.setText('');sys_chk.setEnabled(False);return
-            sys_chk.setEnabled(True)
+            sys_chk.setChecked(False)
             try:
-                sys_chk.setChecked(system_enabled(self.store,cat))
-                sys_status.setText(fmt_sys_status(kv_status(self.store,cat)))
-            except Exception as exc:
-                sys_status.setText('系统词库状态不可用：'+str(exc)[:120])
+                key = bank_category(target.currentData(), fallback.currentData())
+                sys_chk.setEnabled(allow_system)
+                sys_status.setText(f'西柚分库：{key[:2]} → {key[2:]}。确认生成后先查库，空库或满 30 天时'
+                                   f'自动查询 {len(seeds_for(key))} 页，消耗主机额度。失败时提示并仅使用上传词库。')
+            except ValueError as exc:
+                sys_chk.setEnabled(False)
+                sys_status.setText(str(exc))
 
-        def save_url():
-            u=url_edit.text().strip()
-            if u:
-                self.store.save_setting('xiyou_mcp_url',u)
-                self.set_status('已保存西柚 MCP 链接')
-            else:
-                self.set_status('链接为空，未保存')
-
-        def run_sync():
-            cat=target.currentData()
-            if not cat:return
-            u=url_edit.text().strip()
-            if u:self.store.save_setting('xiyou_mcp_url',u)
-            url=u or (self.store.setting('xiyou_mcp_url','') or '')
-            if not url:
-                self.warn('缺少西柚 MCP 链接','请粘贴西柚洞察 MCP 链接后再找词（链接仅保存在本机设置）。')
-                return
-            sys_sync_btn.setEnabled(False)
-            sys_status.setText('正在从西柚找词并区分长尾/属性，请稍候；每页约消耗 1 额度…')
-            job=BackgroundCall(lambda: fetch_category_kv(self.store,cat,url=url),parent=self)
-            self.background.append(job)
-            def done(st):
-                sys_sync_btn.setEnabled(True)
-                try:
-                    sys_status.setText(fmt_sys_status(st))
-                    self.set_status(
-                        f"西柚找词完成：{cat} 关键词 {st.get('keyword_count',0)} / "
-                        f"长尾 {st.get('longtail_count',0)} / 属性 {st.get('attribute_count',0)}，"
-                        f"有效期至 {st.get('expires_at')}")
-                except RuntimeError:
-                    pass
-            def fail(msg):
-                sys_sync_btn.setEnabled(True)
-                try:sys_status.setText('找词失败：'+str(msg)[:160])
-                except RuntimeError:pass
-            job.done.connect(done);job.fail.connect(fail)
-            job.finished.connect(lambda: self.background.remove(job) if job in self.background else None)
-            job.start()
-
-        save_url_btn.clicked.connect(save_url)
-        sys_sync_btn.clicked.connect(run_sync)
         target.currentIndexChanged.connect(refresh_sys)
+        fallback.currentIndexChanged.connect(refresh_sys)
         refresh_sys()
         hint=QLabel('例如：裤子 → 保暖裤下的11.3词表和8.14词表可同时勾选。标题仍按“保暖裤”生成；Leggings/Tights等只作为候选词，须根据图片确认款式。')
         hint.setWordWrap(True);hint.setObjectName('muted');layout.addWidget(hint)
@@ -1265,10 +1226,6 @@ class MainWindow(QMainWindow):
         if dialog.exec()!=QDialog.DialogCode.Accepted:return None
         chosen=[lib['id'] for leaf,lib in all_leaf if leaf.checkState(0)==Qt.CheckState.Checked]
         use_xiyou=bool(sys_chk.isChecked())
-        try:
-            set_system_enabled(self.store,target.currentData(),use_xiyou)
-        except Exception:
-            pass
         return [target.currentData()],fallback.currentData(),chosen,use_xiyou
 
     def _kimi_config_from_settings(self):
@@ -1286,14 +1243,14 @@ class MainWindow(QMainWindow):
         layout.addWidget(QLabel('生成模式：'))
         mode_box=QComboBox()
         mode_box.addItem('长标题合同（180–195 字符，正式上架标题）','long')
-        mode_box.addItem('短标题亮点（65–75 标题 + 120–125 亮点，低成本自动化）','short_pair')
+        mode_box.addItem('短标题 65–75 · 亮点 v150 目标 110–120，上限 125 / Kimi 120–125','short_pair')
         layout.addWidget(mode_box)
         layout.addWidget(QLabel('AI 后端：'))
         backend_box=QComboBox()
         backend_box.addItem('DeepSeek 兼容直连（单次出稿，成本低）','deepseek')
         backend_box.addItem('Kimi 托管智能体（云端会话，保留可选）','kimi')
         layout.addWidget(backend_box)
-        note=QLabel('短标题亮点：本地预筛候选、仅发送 1 张主图、单次出稿；结果进入文案审核与导出闭环。')
+        note=QLabel('v150 适用于英国女士裤装，发送 1 张主图识别标签并在本机组装。Kimi 使用 v142。')
         note.setWordWrap(True);note.setObjectName('muted');layout.addWidget(note)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         layout.addWidget(buttons)
@@ -1327,7 +1284,10 @@ class MainWindow(QMainWindow):
         for sku in skus:
             members=groups.get(sku,[])
             if not members:continue
-            try:scope_product(common_facts(members,sku),all_rows,selected_categories,default_locale)
+            try:
+                # The worker checks combined supply after the optional remote lookup.
+                scope_product(common_facts(members,sku),all_rows,selected_categories,default_locale,
+                              require_pair=not use_xiyou_system and (mode!='short_pair' or backend=='kimi'))
             except ValueError as exc:
                 self.warn('品类选择需要调整',str(exc));return
         kimi_cfg=None
@@ -1337,12 +1297,20 @@ class MainWindow(QMainWindow):
             except Exception as exc:
                 self.warn('Kimi 配置不完整',str(exc));return
         label=label+' | '+', '.join(selected_categories)+' | '+str(len(selected_library_ids))+'份源词库'+(' | 含西柚系统词库' if use_xiyou_system else '')
+        repo = None
+        if use_xiyou_system:
+            try:
+                repo = self.bank_settings.start()
+            except (OSError, ValueError) as exc:
+                self.warn('请检查西柚与局域网设置', str(exc))
+                return
         task_id=self.store.create_task(skus,label)
         self.worker=GenerateWorker(self.store,task_id,skus,cfg,force,parent=self,
                                    selected_categories=selected_categories,fallback_locale=default_locale,
                                    selected_library_ids=selected_library_ids,
                                    mode=mode,backend=backend,kimi_cfg=kimi_cfg,
-                                   use_xiyou_system=use_xiyou_system)
+                                   use_xiyou_system=use_xiyou_system,word_repo=repo)
+        self.worker.bank_warning.connect(self.on_bank_warning)
         self.worker.log.connect(self.job_log.appendPlainText)
         self.worker.progress.connect(self.on_progress)
         self.worker.ended.connect(self.on_task_finished)
@@ -1382,6 +1350,9 @@ class MainWindow(QMainWindow):
         self.progress.setMaximum(total);self.progress.setValue(done)
         self.job_log.appendPlainText(f'[{done}/{total}] {msg}')
         self.refresh_jobs();self.set_status(f'生成进度 {done}/{total}，失败 {failed}')
+
+    def on_bank_warning(self, message):
+        self.warn('西柚词库未加入', message)
 
     def on_task_finished(self,id_,state):
         self.job_log.appendPlainText(f'任务 #{id_}：{state}')
@@ -1427,7 +1398,7 @@ class MainWindow(QMainWindow):
             status=('成功（人工确认）' if manual_override_valid(d) else
                     '已确认' if d['approved'] else
                     '生成未达标·需复核' if errors else
-                    '待审核' if version in (WRITER_VERSION,*PYJAMAS_VERSIONS,OUTERWEAR_VERSION) else '旧版草稿·可人工复核')
+                    '待审核' if pair_contract.is_pair(d.get('assigned')) or version in (WRITER_VERSION,*PYJAMAS_VERSIONS,OUTERWEAR_VERSION) else '旧版草稿·可人工复核')
             vals=[d['sku'],status,errors,str(d.get('updated_at',''))[:16].replace('T',' ')]
             for j,v in enumerate(vals):
                 self.review_table.setItem(i,j,checkable_sku_item(v,v in self._checked_review_skus) if j==0 else cell(v))
@@ -1518,12 +1489,14 @@ class MainWindow(QMainWindow):
         # AG–AK 五点描述与本次单条 G 列大标题不同，不在这里编辑。
         self.original.setPlainText(original_text)
         self.title_edit.setPlainText(d['title'])
-        is_short_pair=str((d.get('assigned') or {}).get('writer_rule_version','')).startswith('v142')
+        is_short_pair=pair_contract.is_pair(d.get('assigned'))
         hl=(d.get('bullets') or [''])[0] if d.get('bullets') else ''
         self.highlight_edit.setPlainText(hl or '')
         if is_short_pair:
             self.title_header_label.setText('标题复核 · 65–75字符 · 来源可追溯')
             self.title_edit.setPlaceholderText('AI生成65–75字符短标题；两个互补搜索长尾，优先有来源的真实卖点。')
+            low = pair_contract.highlight_min(d['assigned'])
+            self.highlight_header_label.setText(f'亮点复核 · {low}–125字符 · 组间英文逗号分隔')
             self.highlight_header_label.setVisible(True)
             self.highlight_edit.setVisible(True)
         else:
@@ -1541,10 +1514,13 @@ class MainWindow(QMainWindow):
 
     def show_draft_details(self,d):
         assign=d['assigned'] or {};texts=[]
-        if str(assign.get('writer_rule_version','')).startswith('v142'):
+        if pair_contract.is_pair(assign):
             sel=assign.get('selected_composition') or {}
             hl=(d.get('bullets') or [''])[0]
-            texts.append(f'【短标题亮点 · 后端 {assign.get("backend","?")}】标题 {len(d.get("title",""))} 字符 / 亮点 {len(hl)} 字符（要求 65–75 / 120–125）')
+            low = pair_contract.highlight_min(assign)
+            texts.append(f'【短标题亮点 · 后端 {assign.get("backend","?")}】标题 {len(d.get("title",""))} 字符 / 亮点 {len(hl)} 字符（要求 65–75 / {low}–125）')
+            if assign.get('manually_edited'):
+                texts.append('已人工编辑，以下为原生成稿的词组和来源，请复核改动。')
             for i,t in enumerate(sel.get('tails') or [],1):
                 if t:texts.append(f'长尾{i}：{t}')
             for i,g in enumerate(sel.get('cycle_groups') or [],1):
@@ -1552,10 +1528,13 @@ class MainWindow(QMainWindow):
                     attrs=g.get('attributes') or []
                     texts.append(f'亮点组{i}：'+' '.join([*attrs,g.get('keyword','')]))
             for n in (assign.get('source_notes') or []):
-                if isinstance(n,dict):texts.append('来源：'+str(n.get('phrase',''))+'（'+str(n.get('operation',''))+'）')
+                if isinstance(n,dict):texts.append('来源：'+str(n.get('phrase',''))+'（'+str(n.get('operation',''))+'）'+'、'.join(n.get('sources') or []))
             for k,obs in (assign.get('vision_facts') or {}).items():
                 if isinstance(obs,dict):texts.append('识图 '+str(k)+'：'+str(obs.get('value',''))+' / '+str(obs.get('confidence','')))
             texts.append(f'本地预筛候选 {assign.get("candidate_count",0)} 条 / 词库 {assign.get("bank_count",0)} 条；仅发送 1 张主图')
+            texts += ['校验结果：'] + (self._fresh_draft_validation(d) or d['issues'] or ['请人工核对商品事实'])
+            self.review_details.setPlainText('\n'.join(texts))
+            return
         if assign.get('writer_rule_version') in PYJAMAS_VERSIONS:
             texts.append('【英国站女士睡衣】全品类统一180–195字符硬性要求；优先选有来源的双长尾，禁止为凑数复用同义核心词。')
             texts.append('规则：实际图片证据优先；两件套和节日特征核实后优先；材质、尺码、包装数量必须另有可信资料。')
@@ -1723,7 +1702,7 @@ class MainWindow(QMainWindow):
         title=self.title_edit.toPlainText().strip()
         n=len(title)
         draft=self.store.draft(self.current_sku) if self.current_sku else None
-        is_short_pair=str((draft.get('assigned') or {}).get('writer_rule_version','')).startswith('v142') if draft else False
+        is_short_pair=pair_contract.is_pair(draft.get('assigned')) if draft else False
         if is_short_pair:
             if 65<=n<=75:
                 self.title_chars.setObjectName('reviewCharOk')
@@ -1743,13 +1722,14 @@ class MainWindow(QMainWindow):
             self.title_chars.setStyleSheet('color:#b02f38;font-weight:700;')
         if is_short_pair:
             m=len(' '.join(self.highlight_edit.toPlainText().split()))
-            if 120<=m<=125:
+            low = pair_contract.highlight_min(draft['assigned'])
+            if low<=m<=125:
                 self.highlight_chars.setObjectName('reviewCharOk')
-                self.highlight_chars.setText(f'{m} / 120–125 字符  ✓')
+                self.highlight_chars.setText(f'{m} / {low}–125 字符  ✓')
                 self.highlight_chars.setStyleSheet('color:#167348;font-weight:700;')
             else:
                 self.highlight_chars.setObjectName('reviewCharError')
-                self.highlight_chars.setText(f'{m} 字符 · '+(f'超出 {m-125}' if m>125 else f'还差 {120-m}'))
+                self.highlight_chars.setText(f'{m} 字符 · '+(f'超出 {m-125}' if m>125 else f'还差 {low-m}'))
                 self.highlight_chars.setStyleSheet('color:#b02f38;font-weight:700;')
         else:
             self.highlight_chars.setText('')
@@ -1766,13 +1746,16 @@ class MainWindow(QMainWindow):
         draft=self.store.draft(sku)
         assigned=draft.get('assigned') or {}
         title=(title if title is not None else self.title_edit.toPlainText()).strip()
-        if str(assigned.get('writer_rule_version','')).startswith('v142'):
-            errs=list(draft.get('issues') or [])
-            hl=(draft.get('bullets') or [''])[0]
-            self.source_check_label.setText('来源/事实：'+('有记录' if assigned.get('source_notes') else '待核对'))
-            self.length_check_label.setText(f'标题 {len(title)} 字符 · 亮点 {len(hl)} 字符（要求 65–75 / 120–125）')
+        if pair_contract.is_pair(assigned):
+            low = pair_contract.highlight_min(assigned)
+            hl = ' '.join(self.highlight_edit.toPlainText().split())
+            errs = pair_contract.errors(title, [hl], assigned)
+            saved = hl == (draft.get('bullets') or [''])[0]
+            self.source_check_label.setText('来源/事实：'+('有记录' if assigned.get('source_notes')
+                                                      and not assigned.get('manually_edited') else '待核对'))
+            self.length_check_label.setText(f'标题 {len(title)} 字符 · 亮点 {len(hl)} 字符（要求 65–75 / {low}–125）')
             self.duplicate_check_label.setText('基础审核：'+str(len(errs))+' 项问题')
-            self.approve_button.setEnabled(bool(draft.get('title')) and
+            self.approve_button.setEnabled(saved and not errs and bool(draft.get('title')) and
                                             title==' '.join(str(draft.get('title') or '').split()))
             return
         if assigned.get('writer_rule_version')==OUTERWEAR_VERSION:
@@ -1856,13 +1839,26 @@ class MainWindow(QMainWindow):
         group=common_facts(members,sku)
         others=[x for x in self.store.drafts() if x['sku']!=sku]
         assigned=dict(d['assigned'])
-        if str(assigned.get('writer_rule_version','')).startswith('v142'):
+        if pair_contract.is_pair(assigned):
             # Short-pair drafts: title and highlight are both editable by reviewer.
             highlight=' '.join(self.highlight_edit.toPlainText().split())
             bullets=[highlight] if highlight else []
-            self.store.save_draft(sku,title,bullets,assigned,d.get('issues') or [],approved=False)
+            assigned.pop('human_review', None)
+            if title != d['title'] or bullets != d.get('bullets'):
+                assigned['manually_edited'] = True
+                if bullets != d.get('bullets'):
+                    assigned['highlight_edited'] = True
+            issues = pair_contract.errors(title, bullets, assigned)
+            issues += [x for x in d.get('issues', []) if not str(x).startswith('错误：')]
+            if str(assigned.get('writer_rule_version','')).startswith('v150'):
+                from .keywords import normalized
+                if any(normalized(title) == normalized(o['title']) and
+                       (o.get('assigned') or {}).get('selected_keyword_category') == assigned.get('selected_keyword_category')
+                       for o in others if o['approved'] or not o['issues']):
+                    issues.append('错误：标题与同类目其他父体重复')
+            self.store.save_draft(sku,title,bullets,assigned,issues,approved=False)
             self.refresh_reviews();self.show_draft_details(self.store.draft(sku));self.refresh_products()
-            self.update_chars();self.set_status(f'{sku} 短标题亮点已保存，{len(d.get("issues") or [])} 项待人工复核')
+            self.update_chars();self.set_status(f'{sku} 短标题亮点已保存，{len(issues)} 项待人工复核')
             return
         if assigned.get('writer_rule_version')==OUTERWEAR_VERSION:
             issues=validate_outerwear_title(title,assigned)
@@ -1931,7 +1927,7 @@ class MainWindow(QMainWindow):
 
     def _record_manual_approval(self,draft,method):
         return self.store.manual_approve_draft(draft['sku'],method,
-                            expected_title=draft['title'])
+                            expected_title=draft['title'], expected_bullets=draft.get('bullets'))
 
     def on_approve(self):
         if not self.current_sku:return
@@ -1940,13 +1936,16 @@ class MainWindow(QMainWindow):
         if not draft or not str(draft.get('title') or '').strip():
             self.warn('不能确认','该主体没有已保存的大标题');return
         displayed=' '.join(self.title_edit.toPlainText().split())
+        if pair_contract.is_pair(draft.get('assigned')) and (
+                ' '.join(self.highlight_edit.toPlainText().split()) != (draft.get('bullets') or [''])[0]):
+            self.warn('请先保存编辑','当前亮点尚未保存');return
         if displayed!=' '.join(draft['title'].split()):
             self.warn('请先保存编辑','编辑框的标题尚未保存；先点击「保存并校验」，再人工确认当前保存的标题。');return
         problems=self._fresh_draft_validation(draft,self.store.drafts(),human_review=True)
         from .universal_title_contract import validate_universal_title
         assigned_v=draft.get('assigned') or {}
-        if str(assigned_v.get('writer_rule_version','')).startswith('v142'):
-            hard_contract=[]
+        if pair_contract.is_pair(assigned_v):
+            hard_contract=problems
         else:
             hard_contract=validate_universal_title(draft.get('title',''),assigned_v)
             if assigned_v.get('writer_rule_version')==OUTERWEAR_VERSION:
@@ -1969,9 +1968,9 @@ class MainWindow(QMainWindow):
 
     def _fresh_draft_validation(self,draft,all_docs=None,human_review=False):
         sku=draft.get('sku','');assigned=draft.get('assigned') or {}
-        if str(assigned.get('writer_rule_version','')).startswith('v142'):
-            # Short-pair drafts keep their own 65–75/120–125 audit; only hard errors block approval.
-            return [x for x in draft.get('issues',[]) if str(x).startswith('错误：')]
+        if pair_contract.is_pair(assigned):
+            errors=pair_contract.errors(draft.get('title'),draft.get('bullets'),assigned)
+            return errors + [x for x in draft.get('issues',[]) if str(x).startswith('错误：')]
         from .universal_title_contract import validate_universal_title
         universal_errors=validate_universal_title(draft.get('title',''),assigned)
         if universal_errors:
@@ -2035,8 +2034,8 @@ class MainWindow(QMainWindow):
         from .universal_title_contract import validate_universal_title
         for draft in eligible:
             assigned_b=draft.get('assigned') or {}
-            if str(assigned_b.get('writer_rule_version','')).startswith('v142'):
-                contract_errors=[]
+            if pair_contract.is_pair(assigned_b):
+                contract_errors=self._fresh_draft_validation(draft)
             else:
                 contract_errors=validate_universal_title(draft.get('title',''),assigned_b)
                 if assigned_b.get('writer_rule_version')==OUTERWEAR_VERSION:
@@ -2176,7 +2175,7 @@ class MainWindow(QMainWindow):
         invalid=[]
         for d in export_candidates:
             fresh=self._fresh_draft_validation(d,docs)
-            if manual_override_valid(d):
+            if manual_override_valid(d) and not pair_contract.is_pair(d.get('assigned')):
                 continue
             if blocking(fresh):
                 invalid.append((d['sku'],fresh))
@@ -2216,8 +2215,14 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             if QMessageBox.question(self,'退出确认','生成任务仍在执行，关闭将停止后续请求。确定退出？')!=QMessageBox.StandardButton.Yes:
                 event.ignore();return
-            self.worker.cancel();self.worker.wait(80000)
+            self.worker.cancel()
+            if not self.worker.wait(1000):
+                self.set_status('正在等待当前请求结束，请稍后退出')
+                event.ignore();return
         for job in list(self.background):
             if job.isRunning():
-                job.wait(80000)
+                if not job.wait(1000):
+                    self.set_status('后台请求尚未结束，请稍后退出')
+                    event.ignore();return
+        self.bank_settings.stop()
         event.accept()

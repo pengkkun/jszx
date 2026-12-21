@@ -2,7 +2,7 @@
 
 Shift the model's job from *choosing phrases* to *reading closed-envelope
 visual tags*; the local side retrieves slots from the uploaded bank and
-assembles the 65–75 char title + 120–125 char highlight deterministically.
+assembles the 65–75 char title + 110–120 (max 125) char highlight deterministically.
 
 The bank is uploaded per user and differs between accounts, so feature
 classification here is done at run time with a generic English feature lexicon
@@ -256,6 +256,8 @@ def slot_bank(rows: list[dict]) -> dict:
             'norm': normalized(phrase),
             'features': features_of(phrase),
             'role': role,
+            'sources': row.get('sources') or [],
+            'xiyou_system': _xiyou_boost(row) == 0,
             'synthetic': bool(row.get('synthetic')),
             'fact': row.get('fact', ''),
         }
@@ -742,8 +744,7 @@ def _tail_rank(row: dict, tags: dict, fact_roots: set[str] | None = None,
                   else -len(row['phrase']))
     return (-tag_match_score(row, tags),
             -_fact_hits(row['phrase'], fact_roots),
-            1 if row.get('synthetic') else 0,
-            length_key)
+            _xiyou_boost(row), 1 if row.get('synthetic') else 0, length_key)
 
 
 def _attr_rank(row: dict, tags: dict, fact_roots: set[str] | None = None) -> tuple:
@@ -861,8 +862,8 @@ def dedupe_title_phrase(t1: str, t2: str = '') -> str:
 
 def compose_title(tails: list[dict], tags: dict, color_policy: dict | None = None,
                   fact_roots: set[str] | None = None,
-                  fit_policy: dict | None = None,
-                  claim_policy: dict | None = None) -> dict:
+                  fit_policy: dict | None = None, claim_policy: dict | None = None,
+                  reserved_titles=None) -> dict:
     """Pick two complementary sourced longtails and join into the 65–75 title.
 
     First longtail carries the female audience word; the second targets a
@@ -898,6 +899,8 @@ def compose_title(tails: list[dict], tags: dict, color_policy: dict | None = Non
     raw_fit = None    # raw pair in band whose de-duplicated form is too short
 
     def _holiday_ok(text: str) -> bool:
+        if reserved_titles and normalized(text) in reserved_titles:
+            return False
         # Pure selection predicate. Do NOT append issues while scanning
         # candidates: a rejected intermediate phrase that lacks the festival
         # must not leave a stale "missing holiday" issue on a later valid title.
@@ -936,7 +939,9 @@ def compose_title(tails: list[dict], tags: dict, color_policy: dict | None = Non
             dedup_title = dedupe_title_phrase(t1['phrase'], t2['phrase'])
             dn = len(dedup_title)
 
-            if TITLE_LO <= dn <= TITLE_HI and _holiday_ok(dedup_title):
+            # Removing the second garment noun must not leave a dangling modifier.
+            if (TITLE_LO <= dn <= TITLE_HI and _holiday_ok(dedup_title)
+                    and (dn == raw_n or is_bottoms(dedup_title[len(dedupe_title_phrase(t1['phrase'])):]))):
                 return {'ok': True, 'title': dedup_title, 't1': t1['phrase'],
                         't2': t2['phrase'], 'chars': dn,
                         'roots': _roots(dedup_title), 'issues': issues,
@@ -1045,8 +1050,7 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
         # Festive SKUs prioritise a holiday keyword even when it is slightly
         # longer; otherwise short clean keywords outrank tail-stuffed phrases.
         festive = 0 if holiday_present(r['phrase'], tags) else 1
-        return (festive, keyword_stuff_bucket(r), tr[0], _kw_tier(r), tr[1],
-                _xiyou_boost(r), tr[2], tr[3])
+        return (festive, keyword_stuff_bucket(r), tr[0], tr[1], tr[2], _kw_tier(r), tr[3], tr[4])
 
     kws.sort(key=_kw_key)
     kws = kws[:kw_cap]
@@ -1270,7 +1274,8 @@ def compose_highlight(attrs: list[dict], tails: list[dict],
         rep = repetition_cost(round_phrases)
         # Relevance/fact correctness first; among equally grounded builds
         # prefer the diverse one, then real rows over synthetic, then length.
-        return (-tag_score, -fact_score, rep, syn, kw_len)
+        preferred = sum(_xiyou_boost(r) == 0 for group in chosen for r in group if r)
+        return (-tag_score, -fact_score, rep, syn, -preferred, kw_len)
 
     def _consider(chosen: list, length: int):
         nonlocal best_in_band, best_ceiling, best_near, best_near_len, combo_rejected
@@ -1547,13 +1552,43 @@ def _pool(rows: list[dict], product: dict) -> tuple[list[dict], list[dict], dict
         role = r.get('role') or r.get('kind') or 'other'
         phrase = r['phrase']
         if role == 'attribute':
-            pool.append({'id': r['id'], 'role': 'attribute', 'phrase': phrase})
+            pool.append(r)
         elif role in ('longtail', 'core', 'hot', 'traffic', 'amazon_suggest', 'other'):
             if is_bottoms(phrase):
                 # Preserve the real role so the highlight can prefer short
                 # core/hot/traffic keywords over long precise tails.
-                pool.append({'id': r['id'], 'role': role, 'phrase': phrase})
+                pool.append(r)
     return pool, snap, {}
+
+
+# High-risk claims need positive evidence. Mere presence in either bank is insufficient.
+_CLAIMS = {
+    '防水': (r'\bwater[ -]?(?:proof|resistant|repellent)\b', r'防水|防雨|防泼水|拒水|泼水'),
+    '抽绳': (r'\bdrawstring\b', r'抽绳|抽带|束绳'),
+    '蕾丝': (r'\blace(?:d)?\b', r'蕾丝|花边|\blace(?:d)?\b'),
+    '小个子': (r'\bpetite\b', r'小个子|矮个|\bpetite\b'),
+    '阔腿': (r'\bwide[ -]?leg(?:ged|s)?\b', r'阔腿|宽腿|\bwide[ -]?leg(?:ged|s)?\b'),
+    '口袋': (r'\bpockets?\b', r'口袋|带兜|有兜|\bpockets?\b'),
+    '收腹': (r'\btummy[ -]control\b', r'收腹|束腹|\btummy[ -]control\b'),
+    '提臀': (r'\b(?:butt|booty)[ -]lift(?:ing)?\b', r'提臀|翘臀|\b(?:butt|booty)[ -]lift(?:ing)?\b'),
+}
+
+
+def claim_evidence(product):
+    fields = product.get('attributes') or {}
+    text = ' '.join(str(v or '') for v in [product.get('name'), product.get('original_title'),
+                    product.get('source_title_hints'), *[fields.get(k) for k in ('style', 'fit', 'pattern', 'material', 'features')]])
+    evidence = {}
+    for name, (_, pattern) in _CLAIMS.items():
+        hit = re.search(pattern, text, re.I)
+        if hit and not re.search(r'(?:不|没有|无|非|未|not |no |without |non-)$', text[:hit.start()], re.I):
+            evidence[name] = hit.group()
+    return evidence
+
+
+def unsupported_claims(text, evidence):
+    return [name for name, (pattern, _) in _CLAIMS.items()
+            if name not in evidence and re.search(pattern, text, re.I)]
 
 
 def build_slots(rows: list[dict], product: dict, tags: dict,
@@ -1570,6 +1605,10 @@ def build_slots(rows: list[dict], product: dict, tags: dict,
     facts = extract_extended_facts(product, category)
     syn = build_synthetic_rows(tags, facts)
     pool = pool + syn['attributes'] + syn['tails']
+    evidence = claim_evidence(product)
+    # Keep the original name-based evidence as well as the extra review fields.
+    facts['evidence']['claims'] = {**facts.get('claims', {}), **evidence}
+    pool = [r for r in pool if not unsupported_claims(r['phrase'], evidence)]
     slots = slot_bank(pool)
     fact_roots = fact_roots_from_terms(fact_english_terms(tags, facts))
     return slots, snap, {'facts': facts, 'synthetic': syn, 'pool': pool,
@@ -1601,13 +1640,8 @@ def _tag_vision(cfg, product: dict, pictures: list, branch: str) -> dict:
     return parse_tags(extract_json(raw))
 
 
-def run_tagged_pair(cfg, product: dict, rows: list, *, backend: str = 'deepseek',
-                    store=None, branch: str | None = None,
-                    reserved_keywords: list[str] | set[str] | tuple[str, ...] | None = None,
-                    reserved_combos: list | set | tuple | None = None) -> dict:
-    """v150 entry: one vision tag call, local slot retrieval and controlled compose."""
-    if not rows:
-        raise AIError('当前选择词库为空')
+def prepare_tags(cfg, product, branch=None):
+    """Perform image I/O and the paid call before entering the allocation lock."""
     from .learning_memory_v135 import branch_for
     category = product.get('selected_keyword_category') or product.get('category') or ''
     branch = branch or branch_for(category) or 'sweatshirt'
@@ -1622,26 +1656,41 @@ def run_tagged_pair(cfg, product: dict, rows: list, *, backend: str = 'deepseek'
     with collect() as usage:
         visual = _tag_vision(cfg, product, pictures, branch)
         tags = _merge_tags(_local_name_tags(product), visual)
-        slots, snap, extra = build_slots(rows, product, tags, category)
-        pool = extra['pool']
-        facts = extra['facts']
-        color_policy = extra['color_policy']
-        fit_policy = extra['fit_policy']
-        claim_policy = extra['claim_policy']
-        fact_roots = extra['fact_roots']
-        tcomp = compose_title(slots['tails'], tags, color_policy, fact_roots,
-                             fit_policy=fit_policy, claim_policy=claim_policy)
-        hcomp = compose_highlight(slots['attributes'], slots['tails'], tcomp['roots'],
-                                  tags, color_policy=color_policy, fact_roots=fact_roots,
-                                  fit_policy=fit_policy, claim_policy=claim_policy,
-                                  title_text=tcomp.get('title', ''),
-                                  reserved_keywords=reserved_keywords,
-                                  reserved_combos=reserved_combos)
+    return category, branch, locale, tags, used, failed, start, usage
+
+
+def run_tagged_pair(cfg, product: dict, rows: list, *, backend: str = 'deepseek',
+                    store=None, branch: str | None = None,
+                    reserved_keywords: list[str] | set[str] | tuple[str, ...] | None = None,
+                    reserved_combos: list | set | tuple | None = None,
+                    prepared=None, reserved_titles=None) -> dict:
+    """v150 entry: one vision tag call, local slot retrieval and controlled compose."""
+    if not rows:
+        raise AIError('当前选择词库为空')
+    category, branch, locale, tags, used, failed, start, usage = prepared or prepare_tags(cfg, product, branch)
+    slots, snap, extra = build_slots(rows, product, tags, category)
+    pool = extra['pool']
+    facts = extra['facts']
+    color_policy = extra['color_policy']
+    fit_policy = extra['fit_policy']
+    claim_policy = extra['claim_policy']
+    fact_roots = extra['fact_roots']
+    tcomp = compose_title(slots['tails'], tags, color_policy, fact_roots,
+                         fit_policy=fit_policy, claim_policy=claim_policy,
+                         reserved_titles=reserved_titles)
+    hcomp = compose_highlight(slots['attributes'], slots['tails'], tcomp['roots'],
+                              tags, color_policy=color_policy, fact_roots=fact_roots,
+                              fit_policy=fit_policy, claim_policy=claim_policy,
+                              title_text=tcomp.get('title', ''),
+                              reserved_keywords=reserved_keywords,
+                              reserved_combos=reserved_combos)
 
     issues = list(dict.fromkeys(tcomp['issues'] + hcomp['issues']))
+    if reserved_titles and normalized(tcomp['title']) in reserved_titles:
+        issues.append('错误：标题与同类目其他父体重复，需改用有事实依据的不同长尾')
     if tags['confidence'] == 'low':
         issues.append('图片标签置信度低，需人工复核')
-    review = bool(tcomp['review'] or hcomp['review'] or tags['confidence'] == 'low')
+    review = bool(issues or tcomp['review'] or hcomp['review'] or tags['confidence'] == 'low')
 
     selected = [x for x in (tcomp['t1'], tcomp['t2']) if x]
     for g in hcomp['groups']:
@@ -1658,7 +1707,7 @@ def run_tagged_pair(cfg, product: dict, rows: list, *, backend: str = 'deepseek'
         if not phrase:
             continue
         norm = normalized(phrase)
-        if norm in syn_fact_by_norm:
+        if norm in syn_fact_by_norm and norm not in snap_by_norm:
             source_notes.append({'id': None, 'phrase': phrase,
                                  'operation': 'local_translation',
                                  'fact_basis': syn_fact_by_norm[norm]})
@@ -1666,6 +1715,7 @@ def run_tagged_pair(cfg, product: dict, rows: list, *, backend: str = 'deepseek'
         row = snap_by_norm.get(norm)
         source_notes.append({'id': row['id'] if row else None,
                              'phrase': phrase,
+                             'sources': row['sources'] if row else [],
                              'operation': 'exact' if row else 'self_written'})
 
     result = {

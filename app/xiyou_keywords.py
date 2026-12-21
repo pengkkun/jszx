@@ -170,7 +170,7 @@ def _parse_sse_or_json(raw: bytes, ctype: str):
     txt = raw.decode('utf-8', 'replace')
     if 'text/event-stream' in (ctype or '') or '\ndata:' in txt or txt.lstrip().startswith('data:'):
         msgs = []
-        for block in txt.split('\n\n'):
+        for block in txt.replace('\r\n', '\n').split('\n\n'):
             data = [ln[5:].strip() for ln in block.splitlines() if ln.startswith('data:')]
             if data:
                 try:
@@ -180,6 +180,22 @@ def _parse_sse_or_json(raw: bytes, ctype: str):
         return msgs
     txt = txt.strip()
     return [json.loads(txt)] if txt else []
+
+
+class CreditsExhausted(RuntimeError):
+    def __init__(self):
+        super().__init__('西柚洞察额度不足，请在主机账号充值或等待额度恢复后重试。')
+
+
+def check_credits(message):
+    # Never forward raw provider error bodies or a URL containing credentials.
+    if isinstance(message, dict) and str(message.get('code', '')) == '402':
+        raise CreditsExhausted()
+    if re.search(r'(?:额度|余额|积分|点数|次数|配额|点券|查询量).{0,12}(?:不足|耗尽|用尽|用完|为零|已满|上限|超限|不够|已用光|已达限额|为\s*0|耗光)|'
+                 r'(?:insufficient|out of|no|exceeded|not enough|exhausted)[ _-]*(?:credits?|balance|quota)|'
+                 r'(?:credit[s]?|balance|quota).{0,20}(?:insufficient|exceeded|exhausted|depleted|empty|not enough|not sufficient)',
+                 str(message), re.I):
+        raise CreditsExhausted()
 
 
 def mcp_call(url: str, tool: str, arguments: dict, timeout: int = 120) -> dict:
@@ -201,8 +217,10 @@ def mcp_call(url: str, tool: str, arguments: dict, timeout: int = 120) -> dict:
                 return resp.status, dict(resp.headers), _parse_sse_or_json(resp.read(),
                                                                             resp.headers.get('Content-Type'))
         except urllib.error.HTTPError as e:
-            return e.code, dict(e.headers), _parse_sse_or_json(e.read(),
-                                                                e.headers.get('Content-Type'))
+            if e.code == 402:
+                raise CreditsExhausted() from None
+            check_credits(e.read().decode('utf-8', 'replace'))
+            raise RuntimeError(f'西柚连接失败 (HTTP {e.code})') from None
 
     post({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
         'protocolVersion': '2025-03-26', 'capabilities': {},
@@ -211,16 +229,19 @@ def mcp_call(url: str, tool: str, arguments: dict, timeout: int = 120) -> dict:
     _, _, msgs = post({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
                        'params': {'name': tool, 'arguments': arguments}})
     for m in msgs:
-        if 'error' in m:
-            raise RuntimeError(f"xiyou {tool} error: {json.dumps(m['error'], ensure_ascii=False)[:600]}")
         res = m.get('result') or {}
+        if 'error' in m or res.get('isError'):
+            check_credits(m)
+            raise RuntimeError('西柚 MCP 工具调用失败')
+        if isinstance(res.get('structuredContent'), dict):
+            return res['structuredContent']
         for c in res.get('content', []):
             if c.get('type') == 'text':
                 try:
                     return json.loads(c['text'])
                 except json.JSONDecodeError:
-                    return {'raw': c['text']}
-    raise RuntimeError(f"xiyou {tool} returned no text content")
+                    check_credits(c['text'])
+    raise RuntimeError('西柚 MCP 未返回词表')
 
 
 def fetch_related(url: str, seed: str, *, country: str = COUNTRY,

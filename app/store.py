@@ -591,7 +591,7 @@ class Store:
     def approve(self, sku, value=True):
         with self.conn() as c: c.execute('UPDATE drafts SET approved=?,updated_at=? WHERE sku=?', (int(value),timestamp(),sku))
 
-    def manual_approve_draft(self, sku, method='single_review', expected_title=None):
+    def manual_approve_draft(self, sku, method='single_review', expected_title=None, expected_bullets=None):
         # Human approval may override soft semantic diagnostics, never the
         # global title structure, double-tail, cycle, terminal-core or length gates.
         from .title_global_v093 import TITLE_MIN, TITLE_MAX
@@ -610,14 +610,21 @@ class Store:
             if draft is None:raise ValueError('该主体尚无已保存标题，不能人工确认')
             title=' '.join(str(draft['title'] or '').split())
             if not title:raise ValueError('该主体标题为空，不能人工确认')
-            if not TITLE_MIN<=len(title)<=TITLE_MAX:
+            from .pair_contract import is_pair, errors, highlight_hash
+            assigned=json.loads(draft['assigned'] or '{}')
+            pair = is_pair(assigned)
+            bullets = json.loads(draft['bullets'] or '[]')
+            if pair and expected_bullets is not None and bullets != expected_bullets:
+                raise ValueError('亮点已在其他操作中变化，请重新加载')
+            if not pair and not TITLE_MIN<=len(title)<=TITLE_MAX:
                 raise ValueError(f'标题必须为{TITLE_MIN}–{TITLE_MAX}字符，人工确认不能跳过统一硬性字符限制（当前{len(title)}）')
             if expected_title is not None and title!=' '.join(str(expected_title).split()):
                 raise ValueError('标题已在其他操作中变化，请重新加载后再确认')
-            assigned=json.loads(draft['assigned'] or '{}')
             issues=json.loads(draft['issues'] or '[]')
             from .universal_title_contract import validate_universal_title
-            contract_errors=validate_universal_title(title,assigned)
+            contract_errors=errors(title, bullets, assigned) if pair else validate_universal_title(title,assigned)
+            if pair and any(str(x).startswith('错误：') for x in issues):
+                raise ValueError('请先处理短标题或亮点中的错误')
             if contract_errors:
                 raise ValueError('人工确认不能覆盖全品类标题结构硬规则：'+contract_errors[0])
             assigned['human_review']={
@@ -628,6 +635,8 @@ class Store:
                 'auto_issues_overridden_for_export':True,
                 'diagnostics_retained':True,
             }
+            if pair:
+                assigned['human_review']['highlight_sha256'] = highlight_hash(bullets)
             c.execute('UPDATE drafts SET approved=1,assigned=?,updated_at=? WHERE sku=?',
                       (json.dumps(assigned,ensure_ascii=False),timestamp(),sku))
             return {'sku':sku,'title':title,'overridden_issues':len(issues)}

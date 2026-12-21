@@ -1,8 +1,8 @@
-"""Parent queue: one 180–195-char title per parent; variants reuse it."""
+"""Parent queue for both title modes. Variants share their parent draft."""
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from threading import Event, Lock
 from PySide6.QtCore import QThread,Signal
-from . import RELEASE_VERSION, TITLE_CONTRACT_REVISION
+from . import RELEASE_VERSION, TITLE_CONTRACT_REVISION, pair_contract
 from .families import family_groups,common_facts
 from .ai_title_v065 import TitleDraftError
 from .ai_title_v073 import generate_listing_v073
@@ -27,33 +27,26 @@ class GenerateWorker(QThread):
     progress=Signal(int,int,int,str)
     log=Signal(str)
     ended=Signal(int,str)
+    bank_warning=Signal(str)
 
     def __init__(self,store,task_id,skus,config,force=False,parent=None,
                  selected_categories=None,fallback_locale='en_GB',selected_library_ids=None,
-                 mode='long',backend='deepseek',kimi_cfg=None,use_xiyou_system=True):
+                 mode='long',backend='deepseek',kimi_cfg=None,use_xiyou_system=False,word_repo=None):
         super().__init__(parent)
         self.store=store;self.task_id=task_id;self.skus=list(dict.fromkeys(skus))
         self.config=config;self.force=force
         self.selected_categories=list(selected_categories or [])
         self.fallback_locale=fallback_locale
         self.selected_library_ids=list(selected_library_ids or [])
-        # 系统词库（来源：西柚洞察）开关；默认开启，与历史无条件合并行为一致。
         self.use_xiyou_system=bool(use_xiyou_system)
-        self._xiyou_bank_cache={}
-        self._xiyou_ttl_notified=set()
-        self.mode=mode  # 'long' (180–195 title) or 'short_pair' (65–75 + 120–125)
+        self.word_repo=word_repo
+        self.mode=mode
         self.backend=backend  # 'deepseek' compatible direct call or 'kimi' hosted agent
         self.kimi_cfg=kimi_cfg
         self.families=family_groups(store.products())
         self.resumable=Event();self.resumable.set();self.cancelled=Event();self.quota_exhausted=Event()
         self._title_lock=Lock();self._reserved_titles={}
-        # #49 亮点关键词跨父体严格唯一：单次批量任务内按类目记录已成功占用的
-        # 关键词原文（含换皮簇，由 v150 判定）。仅成功通过机械审核的父体占用，
-        # 失败/转人工稿不锁词。进程内状态，不跨任务持久化（避免补跑/重跑被锁）。
-        self._keyword_lock=Lock();self._used_hl_keywords={}
-        # #49 整组关键词集合签名跨父体唯一（公共大词可复用，但同一组词不整组复制）。
-        self._used_hl_combos={}
-
+        self._allocation_lock = Lock()
 
     def pause(self):
         self.resumable.clear();self.store.set_task_status(self.task_id,'暂停')
@@ -77,9 +70,8 @@ class GenerateWorker(QThread):
             if status=='完成':
                 saved=self.store.draft(sku) or {}
                 saved_assigned=saved.get('assigned') or {}
-                is_short_pair=str(saved_assigned.get('writer_rule_version','')).startswith(('v142','v150'))
-                if is_short_pair:
-                    fresh=[]  # short-pair drafts use their own 65–75/120–125 audit, not the 180–195 contract
+                if pair_contract.is_pair(saved_assigned):
+                    fresh=pair_contract.errors(saved.get('title'), saved.get('bullets'), saved_assigned)
                 else:
                     fresh=final_result_issues(saved.get('title',''),saved_assigned,
                         [] if saved.get('approved') else saved.get('issues') or [])
@@ -97,7 +89,9 @@ class GenerateWorker(QThread):
         # All categories share the same product/keyword/batch UI. The batch-selected
         # category selects the policy; a pyjama must never be run as a sweatshirt.
         group=common_facts(members,sku)
-        group,scoped_bank=scope_product(group,kw_rows,self.selected_categories,self.fallback_locale)
+        use_v150 = self.mode == 'short_pair' and SHORT_PAIR_ENGINE == 'v150' and self.backend != 'kimi'
+        group,scoped_bank=scope_product(group,kw_rows,self.selected_categories,self.fallback_locale,
+                                        require_pair=not use_v150)
         from .learning_memory_v135 import active_memory
         with active_memory(self.store,group['selected_keyword_category'],
                            group.get('attributes',{}).get('site_locale','en_GB'),sku):
@@ -201,35 +195,18 @@ class GenerateWorker(QThread):
         cat = group.get('selected_keyword_category')
         use_v150 = SHORT_PAIR_ENGINE == 'v150' and self.backend != 'kimi'
         if use_v150:
-            from .short_pair_v150 import run_tagged_pair
-            bank = scoped_bank
-            xy_note = ''
-            cat = group.get('selected_keyword_category')
-            if self.use_xiyou_system and cat:
-                try:
-                    # 系统词库（来源：西柚洞察）：按类目开关合并，同词提权并保留来源。
-                    from .xiyou_system import (system_enabled, system_bank_rows,
-                                               merge_system_bank, kv_status)
-                    if system_enabled(self.store, cat):
-                        if cat not in self._xiyou_bank_cache:
-                            self._xiyou_bank_cache[cat] = system_bank_rows(self.store, cat)
-                        xy_rows = self._xiyou_bank_cache[cat]
-                        bank = merge_system_bank(scoped_bank, xy_rows)
-                        st = kv_status(self.store, cat)
-                        if st['status'] == 'expired' and cat not in self._xiyou_ttl_notified:
-                            self._xiyou_ttl_notified.add(cat)
-                            xy_note = (f'；西柚系统词库已过期 {-st["days_left"]} 天，'
-                                       '建议在选词界面重新找词（本次沿用存量词）')
-                        elif st['status'] == 'never_synced' and not xy_rows:
-                            xy_note = '；西柚系统词库尚未找词，可在选词界面点“立即找词”'
-                except Exception:
-                    bank = scoped_bank
-            self.log.emit(f'{sku}：短标题亮点 v150 标签受控组装（后端 {self.backend}），词库 {len(bank)} 条（含西柚系统词库）{xy_note}；仅发送 1 张主图；本地检索槽位并确定性组装。')
+            from .short_pair_v150 import run_tagged_pair, prepare_tags
+            self.log.emit(f'{sku}：v150 一张主图，{len(scoped_bank)} 条候选词，本地组装')
             try:
-                rep=run_tagged_pair(self.config,group,bank,backend=self.backend,
-                                    store=self.store,
-                                    reserved_keywords=self._reserved_hl_keywords(cat),
-                                    reserved_combos=self._reserved_hl_combos(cat))
+                prepared = prepare_tags(self.config, group)
+                # Keep network calls concurrent. Allocate and persist together so no
+                # second parent can choose from a stale snapshot during this batch.
+                with self._allocation_lock:
+                    titles, keywords, combos = self._allocations(cat, sku)
+                    rep = run_tagged_pair(self.config, group, scoped_bank, backend=self.backend,
+                                          store=self.store, prepared=prepared, reserved_titles=titles,
+                                          reserved_keywords=keywords, reserved_combos=combos)
+                    return self._save_pair(sku, members, rep)
             except AIBalanceError as exc:
                 self.quota_exhausted.set();self.cancelled.set()
                 return '失败',str(exc)
@@ -246,6 +223,10 @@ class GenerateWorker(QThread):
                 return '失败',str(exc)
             except Exception as exc:
                 return '失败',f'短标题亮点生成失败：{str(exc)[:300]}'
+            return self._save_pair(sku, members, rep)
+
+    def _save_pair(self, sku, members, rep):
+        old = self.store.draft(sku)
         res=rep.get('result') or {}
         assigned=rep.get('assigned') or {}
         issues=list(res.get('issues') or [])
@@ -256,52 +237,52 @@ class GenerateWorker(QThread):
         if not title.strip() or not highlight.strip():
             # 模型未产出标题/亮点：不落空壳草稿，避免审核列表出现无内容条目，也不覆盖旧草稿。
             return '失败','短标题亮点未生成：模型未返回标题或亮点（云端未出稿或输出解析失败），本次未保存草稿'
+        hard = pair_contract.errors(title, [highlight], assigned)
+        issues = list(dict.fromkeys(issues + hard))
         self.store.save_draft(sku,title,[highlight],assigned,issues,approved=False)
-        if res.get('mechanical_pass'):
-            self._commit_hl_keywords(cat, res)
+        if res.get('mechanical_pass') and not hard:
             return '完成',f'主体及 {len(members)-1} 个变体共用短标题亮点；{len(issues)} 项人工确认提醒'
         return '失败','短标题亮点未通过基础审核：'+('；'.join(issues[:3]) or '无具体诊断')
 
-    def _reserved_hl_keywords(self, cat):
-        """本批同类目已成功占用的精准长尾关键词，供 v150 跨父体去重。
-
-        公共核心大词（品类/节日/常见功能短词）不独占，v150 内部也会豁免。
-        """
-        if not cat:
-            return None
-        with self._keyword_lock:
-            return list(self._used_hl_keywords.setdefault(cat, []))
-
-    def _reserved_hl_combos(self, cat):
-        """本批同类目已成功占用的整组关键词集合签名（norm 元组）。"""
-        if not cat:
-            return None
-        with self._keyword_lock:
-            return [tuple(c) for c in self._used_hl_combos.setdefault(cat, set())]
-
-    def _commit_hl_keywords(self, cat, res):
-        """仅成功机械审核的父体占用其长尾词与关键词组合；失败/转人工稿不锁。"""
-        if not cat or not isinstance(res, dict):
-            return
+    def _allocations(self, category, sku):
+        """Successful saved drafts survive retries. Replacing one's own draft releases its slots."""
+        from .keywords import normalized
         from .short_pair_v150 import cross_sku_is_shared_keyword
-        kws = []
-        for g in (res.get('highlight_groups') or []):
-            if isinstance(g, dict):
-                k = str(g.get('keyword') or '').strip()
-                # 公共大词允许跨父体复用，不进入独占保留集。
-                if k and not cross_sku_is_shared_keyword(k):
-                    kws.append(k)
-        combo = tuple(res.get('combo_signature') or ())
-        with self._keyword_lock:
-            bucket = self._used_hl_keywords.setdefault(cat, [])
-            existing = {k.lower() for k in bucket}
-            for k in kws:
-                if k.lower() not in existing:
-                    bucket.append(k)
-                    existing.add(k.lower())
-            if combo:
-                self._used_hl_combos.setdefault(cat, set()).add(combo)
+        titles, keywords, combos = set(), set(), set()
+        for draft in self.store.drafts():
+            data = draft.get('assigned') or {}
+            if (draft['sku'] == sku or data.get('selected_keyword_category') != category
+                    or not str(data.get('writer_rule_version', '')).startswith('v150')
+                    or (not draft['approved'] and (draft['issues'] or data.get('needs_human_review')))):
+                continue
+            titles.add(normalized(draft['title']))
+            if data.get('highlight_edited'):
+                continue  # The original keyword groups no longer describe the edited text.
+            groups = (data.get('selected_composition') or {}).get('cycle_groups') or []
+            terms = [g['keyword'] for g in groups if g.get('keyword')]
+            keywords.update(k for k in terms if not cross_sku_is_shared_keyword(k))
+            if terms:
+                combos.add(frozenset(normalized(k) for k in terms))
+        return titles, keywords, combos
 
+    def _batch_bank(self):
+        rows = (self.store.keywords_from_libraries(self.selected_library_ids, self.selected_categories[0])
+                if self.selected_library_ids else self.store.keywords())
+        if not self.use_xiyou_system:
+            return rows
+        from .shared_bank import supplement
+        try:
+            if len(self.selected_categories) != 1 or self.word_repo is None:
+                raise ValueError('请在关键词库页配置西柚连接并选择一个类目')
+            merged, key, count, status = supplement(rows, self.word_repo, self.selected_categories[0],
+                                                     self.fallback_locale)
+            self.log.emit(f"西柚 {key} 已加入 {count} 条，合并后 {len(merged)} 条，有效至 {status['expires_at']}")
+            return merged
+        except Exception as exc:
+            message = f'{exc}。本批仅使用上传词库。'
+            self.log.emit(message)
+            self.bank_warning.emit(message)
+            return rows
 
     def _process_outerwear(self,sku,members,scoped_bank):
         """Existing task/parent grouping, independent outerwear source + photo review."""
@@ -481,10 +462,9 @@ class GenerateWorker(QThread):
     def run(self):
         total=len(self.skus);finished=failed=0
         reset_balance_block(self.config)  # a new user-initiated batch may follow a top-up
-        kw_rows=(self.store.keywords_from_libraries(self.selected_library_ids,self.selected_categories[0])
-                 if self.selected_library_ids else self.store.keywords())
-        self.log.emit(f'任务 #{self.task_id}：{total} 组主体商品；选用{len(self.selected_library_ids)}份源词库；并发 {self.config.concurrency}；每组独立生成并校验（不按变体重复生成）')
         try:
+            kw_rows = self._batch_bank()
+            self.log.emit(f'任务 #{self.task_id}：{total} 组主体商品；选用{len(self.selected_library_ids)}份源词库；并发 {self.config.concurrency}；每组独立生成并校验（不按变体重复生成）')
             with ThreadPoolExecutor(max_workers=max(1,min(self.config.concurrency,10))) as pool:
                 futures={pool.submit(self.process_one,sku,kw_rows):sku for sku in self.skus}
                 for f in as_completed(futures):

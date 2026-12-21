@@ -339,6 +339,7 @@ def export_template(template_path, output_path, drafts, approved_only=True,
     copy_mode='long_title' updates ONLY item_name (G in sample); H/AG–AL remain unchanged unless independently requested.
     sync_variations=True applies one parent draft to every child SKU.
     """
+    from .pair_contract import is_pair, errors as pair_errors
     source=Path(template_path);target=Path(output_path)
     if source.resolve()==target.resolve():
         raise ValueError('导出文件不能覆盖原始模板，请选择不同文件名')
@@ -385,20 +386,21 @@ def export_template(template_path, output_path, drafts, approved_only=True,
                         if draft:parent_reused+=1
                 if not draft:continue
                 bullets=draft.get('bullets') or []
-                if copy_mode=='long_title':
-                    assigned=draft.get('assigned') or {}
-                    if str(assigned.get('writer_rule_version','')).startswith('v142'):
-                        # Short-pair draft: write title + highlight, no 180–195 contract gate.
-                        title=str(draft.get('title') or '').strip()
-                        highlight=(bullets[0] if bullets else '').strip()
-                        if not title or not highlight:
-                            warnings.append(f'{sku}: 缺标题或亮点，跳过以避免半成品回填')
-                            continue
-                        if titles is not None:
-                            write_value(ws.cell(rownum,titles+1),title)
-                        if highlight_col is not None:
-                            write_value(ws.cell(rownum,highlight_col+1),highlight)
+                assigned=draft.get('assigned') or {}
+                if is_pair(assigned):
+                    title = str(draft.get('title') or '').strip()
+                    col = cols.get('item_highlight')
+                    if titles is None or col is None:
+                        warnings.append(f'{sku}: 短标题回填要求同时存在标题与 Item Highlight 列')
                         continue
+                    problems = pair_errors(title, bullets, assigned)
+                    problems.extend(x for x in draft.get('issues', []) if str(x).startswith('错误：'))
+                    if problems:
+                        warnings.append(f'{sku}: {problems[0]}')
+                        continue
+                    write_value(ws.cell(rownum, titles+1), title)
+                    write_value(ws.cell(rownum, col+1), bullets[0].strip())
+                elif copy_mode=='long_title':
                     title=str(draft.get('title') or '').strip()
                     from .sleepwear_v089 import manual_override_valid, validate_pyjamas_title, LEGACY_VERSIONS as PYJAMAS_VERSIONS
                     manual_approved=manual_override_valid(draft)
@@ -540,7 +542,7 @@ def export_template(template_path, output_path, drafts, approved_only=True,
         if not recognized:raise ValueError('未找到含 SKU + 标题列的模板工作表，请查看字段预览')
         missing=sorted(set(draft_index)-found)
         if missing:warnings.append(f'模板中未找到 {len(missing)} 个 SKU：'+', '.join(missing[:15]))
-        if not count:raise ValueError('模板中未匹配到任何可回填 SKU；请核对 SKU 与审核状态')
+        if not count:raise ValueError('模板中未匹配到任何可回填 SKU；请核对 SKU 与审核状态。'+'；'.join(warnings[:3]))
         target.parent.mkdir(parents=True,exist_ok=True)
         book.save(str(target))
         return {'rows':count,'matched_skus':len(found),'unmatched_skus':missing,

@@ -107,6 +107,9 @@ def manual_override_valid(draft):
                 and human.get('source')=='manual_override'
                 and human.get('title_sha256')==hashlib.sha256(title.encode('utf8')).hexdigest())
     if not basic:return False
+    from .pair_contract import is_pair, errors
+    if is_pair(assigned):
+        return not errors(title, draft.get('bullets'), assigned)
     # A human content override cannot waive the universal structural contract.
     from .universal_title_contract import validate_universal_title
     return not validate_universal_title(title,assigned)

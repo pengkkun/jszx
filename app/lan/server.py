@@ -1,14 +1,4 @@
-"""Read-only LAN JSON service for the shared Xiyou word bank.
-
-Run manually (final phase adds a UI switch / tray / installer firewall rule)::
-
-    python -m app.lan.server --host 0.0.0.0 --port 8765 --token <shared-secret>
-
-Security default: binding to a non-loopback host without a token is refused
-unless ``JSZX_LAN_ALLOW_OPEN=1`` is explicitly set. The server never writes the
-word bank; the refresh endpoint is reserved (501) until background Xiyou jobs
-and authorization are implemented.
-"""
+"""LAN word bank. Only managed hosts can populate missing, preconfigured groups."""
 from __future__ import annotations
 
 import argparse
@@ -19,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from .. import RELEASE_VERSION
+from ..xiyou_keywords import CreditsExhausted
 from .word_repo import LocalWordRepository, default_db_path
 
 API_PREFIX = '/api/v1'
@@ -26,6 +17,9 @@ VALID_TYPES = ('keyword', 'longtail', 'attribute')
 
 
 def create_server(repo, host: str = '127.0.0.1', port: int = 8765, token: str = ''):
+    if host not in ('127.0.0.1', 'localhost', '::1') and not token:
+        raise ValueError('局域网共享必须设置访问密钥')
+
     class Handler(BaseHTTPRequestHandler):
         server_version = 'JSZXWordBank/1.0'
 
@@ -38,7 +32,6 @@ def create_server(repo, host: str = '127.0.0.1', port: int = 8765, token: str = 
             self.send_response(code)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Content-Length', str(len(body)))
-            self.send_header('Access-Control-Allow-Origin', '*')
             self.end_headers()
             self.wfile.write(body)
 
@@ -55,17 +48,7 @@ def create_server(repo, host: str = '127.0.0.1', port: int = 8765, token: str = 
             presented = ''
             if header.startswith('Bearer '):
                 presented = header[7:].strip()
-            else:
-                presented = query.get('token', [''])[0]
-            return hmac.compare_digest(str(presented), str(self.server.token))
-
-        def do_OPTIONS(self):  # simple CORS preflight for future browser clients
-            self.send_response(204)
-            self.send_header('Access-Control-Allow-Origin', '*')
-            self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-            self.send_header('Access-Control-Allow-Headers',
-                            'Authorization, Content-Type')
-            self.end_headers()
+            return hmac.compare_digest(presented.encode(), self.server.token.encode())
 
         def do_GET(self):
             parsed = urlparse(self.path)
@@ -75,7 +58,7 @@ def create_server(repo, host: str = '127.0.0.1', port: int = 8765, token: str = 
 
             if path == f'{API_PREFIX}/health':
                 self._ok({'app': 'JSZX无敌标题王', 'version': RELEASE_VERSION,
-                          'service': 'wordbank', 'read_only': True})
+                          'service': 'wordbank', 'read_only': not hasattr(self.server.repo, 'refresh')})
                 return
 
             if not self._authorized(query):
@@ -110,8 +93,10 @@ def create_server(repo, host: str = '127.0.0.1', port: int = 8765, token: str = 
                                   'rows': self.server.repo.bank_rows(category)})
                 else:
                     self._err(404, 'not found')
-            except Exception as exc:  # never crash the LAN server on one request
-                self._err(500, f'{type(exc).__name__}: {str(exc)[:200]}')
+            except ValueError:
+                self._err(400, 'invalid category')
+            except Exception:
+                self._err(500, 'word bank unavailable')
 
         def do_POST(self):
             parsed = urlparse(self.path)
@@ -120,9 +105,19 @@ def create_server(repo, host: str = '127.0.0.1', port: int = 8765, token: str = 
                 if not self._authorized(query):
                     self._err(401, 'unauthorized')
                     return
-                # Reserved final phase: enqueue a host-side Xiyou refresh job,
-                # honor 30-day TTL/credits, and broadcast completion.
-                self._err(501, 'refresh job reserved; run on the host desktop app')
+                if not hasattr(self.server.repo, 'refresh'):
+                    self._err(501, 'read-only host')
+                    return
+                if not self.server.token:
+                    self._err(403, 'host token required')
+                    return
+                category = query.get('category', [''])[0]
+                try:
+                    self._ok(self.server.repo.refresh(category))
+                except CreditsExhausted:
+                    self._err(402, 'insufficient credits')
+                except Exception:
+                    self._err(503, 'word bank unavailable')
             else:
                 self._err(404, 'not found')
 
@@ -139,12 +134,6 @@ def main(argv=None):
     parser.add_argument('--token', default=os.getenv('JSZX_LAN_TOKEN', ''))
     parser.add_argument('--db', default=os.getenv('JSZX_STUDIO_DB', default_db_path()))
     args = parser.parse_args(argv)
-
-    if args.host not in ('127.0.0.1', 'localhost', '::1') and not args.token \
-            and os.getenv('JSZX_LAN_ALLOW_OPEN') != '1':
-        raise SystemExit(
-            '拒绝在局域网开放无令牌服务：请用 --token 设置访问密钥，'
-            '或显式设置 JSZX_LAN_ALLOW_OPEN=1（不推荐）。')
 
     server = create_server(LocalWordRepository(args.db),
                            host=args.host, port=args.port, token=args.token)

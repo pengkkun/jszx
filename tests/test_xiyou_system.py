@@ -53,7 +53,7 @@ def test_batch_never_synced_then_active_then_expired():
     assert st['status'] == 'active' and st['days_left'] == 30
     assert st['longtail_count'] == 10 and st['attribute_count'] == 3
 
-    future = date(2027, 1, 19)  # 31 days later
+    future = date.fromisoformat(st['last_sync']) + timedelta(days=31)
     expired = xs.batch_status(s, 'DE女士保暖裤', today=future)
     assert expired['status'] == 'expired' and expired['needs_sync'] is True
     assert expired['days_left'] == -1
@@ -146,13 +146,14 @@ def test_kv_set_get_dedupe_ttl_and_status():
     assert st['status'] == 'active' and st['keyword_count'] == 2
     assert st['expires_at']
 
-    # Expired: default read still returns stock, fresh_only hides it.
+    # All reads discard expired stock, including the legacy default read.
     with s.conn() as conn:
         conn.execute("UPDATE xiyou_word_kv SET expires_at='2020-01-01'")
         conn.commit()
-    assert xs.get_words(s, 'UK女士保暖裤', 'keyword')
-    assert xs.get_words(s, 'UK女士保暖裤', 'keyword', fresh_only=True) == []
     assert xs.kv_status(s, 'UK女士保暖裤')['status'] == 'expired'
+    assert xs.get_words(s, 'UK女士保暖裤', 'keyword') == []
+    assert xs.get_words(s, 'UK女士保暖裤', 'keyword', fresh_only=True) == []
+    assert s.db.execute('SELECT COUNT(*) FROM xiyou_word_kv').fetchone()[0] == 0
 
 
 def test_kv_bank_rows_are_v150_compatible():

@@ -25,6 +25,8 @@ def category_locale(category, fallback='en_GB'):
     if re.match(r'^(?:de\b|de(?=[\u4e00-\u9fff])|德国|德站|amazon\.de)',name):return 'de_DE'
     if re.match(r'^(?:uk\b|uk(?=[\u4e00-\u9fff])|英国|英站|amazon\.co\.uk)',name):return 'en_GB'
     if re.match(r'^(?:us\b|us(?=[\u4e00-\u9fff])|美国|美站|amazon\.com)',name):return 'en_US'
+    if re.match(r'^(?:fr(?![a-z])|法国)',name):return 'fr_FR'
+    if re.match(r'^(?:it(?![a-z])|意大利)',name):return 'it_IT'
     return fallback
 
 

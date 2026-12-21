@@ -34,6 +34,8 @@ def classify_library(name, *, major=None, minor=None):
         big,child='卫衣','卫衣'
     elif any(x in n for x in ('外套','jacket','coat')):
         big,child='外套','外套'
+    elif any(x in n for x in ('鞋','靴','shoes','boots','trainers','sneakers')):
+        big,child='鞋子','鞋子'
     elif any(x in n for x in ('衬衫','shirt','tops','上衣')):
         big,child='上衣','上衣'
     else:
@@ -46,6 +48,11 @@ def classify_library(name, *, major=None, minor=None):
     elif big=='卫衣':target='UK女士卫衣'
     elif big=='外套':target='UK女士外套'
     else:target=f'{big}·{child}'
+    # Do not route an explicitly labelled non-UK workbook to the UK cache.
+    market = re.match(r'^(de|fr|it|us|德国|法国|意大利|美国)(?![a-z])', n)
+    if market:
+        code = {'德国':'DE','法国':'FR','意大利':'IT','美国':'US'}.get(market[1], market[1].upper())
+        target = code + target.removeprefix('UK')
     return big,child,target
 
 

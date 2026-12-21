@@ -1,18 +1,4 @@
-"""Word-bank repository seam for local and future LAN-HTTP access.
-
-The rest of the application currently uses :mod:`app.xiyou_system` directly on
-the host SQLite database. These classes give the LAN server and future remote
-clients one stable read contract:
-
-    categories() -> list[dict]
-    status(category) -> dict
-    words(category, word_type) -> list[str]
-    bank_rows(category) -> list[dict]   # v150-compatible rows
-
-Only the host process should write (Xiyou refresh / TTL). LAN clients are
-read-only until the authenticated refresh job is implemented in the final
-phase.
-"""
+"""SQLite and LAN clients for the Xiyou word bank."""
 from __future__ import annotations
 
 import json
@@ -72,6 +58,7 @@ class LocalWordRepository(WordRepository):
     def categories(self) -> list[dict]:
         try:
             with self._store.conn() as c:
+                xs.purge_expired(c)
                 rows = c.execute('''
                     SELECT category, country, base_category,
                            SUM(count) AS total,
@@ -95,32 +82,85 @@ class LocalWordRepository(WordRepository):
         return xs.kv_bank_rows(self._store, category)
 
 
-class HttpWordRepository(WordRepository):
-    """LAN client. Mirrors :class:`LocalWordRepository` over the JSON API.
+class ManagedWordRepository(LocalWordRepository):
+    """Only the host owns MCP access. A client can request a missing predefined package."""
+    def __init__(self, db_path, mcp_url):
+        from threading import Lock
+        super().__init__(db_path)
+        self._mcp_url = mcp_url
+        self._lock = Lock()
+        self._pending = {}
+        with self._store.conn() as c:
+            xs.ensure_kv_table(c)
+            xs.purge_expired(c)
 
-    Write/refresh is intentionally not callable yet; it is reserved for the
-    final authenticated job phase.
-    """
+    def status(self, category):
+        from ..xiyou_catalog import seeds_for
+        seeds_for(category)
+        with self._store.conn() as c:
+            xs.purge_expired(c)
+        return xs.kv_summary(self._store, category) or {'status': 'never_synced', 'needs_sync': True}
+
+    def refresh(self, category):
+        from concurrent.futures import Future
+        from ..xiyou_catalog import seeds_for
+        seeds = seeds_for(category)
+        task = Future()
+        with self._lock:
+            pending = self._pending.setdefault(category, task)
+        if pending is not task:
+            return pending.result()
+        try:
+            status = self.status(category)
+            if status['needs_sync'] or not self.bank_rows(category):
+                if not self._mcp_url:
+                    raise ValueError('主机尚未配置西柚 MCP 链接')
+                status = xs.fetch_category_kv(self._store, category, url=self._mcp_url,
+                                              seeds=seeds, verbose=False)
+            task.set_result(status)
+            return status
+        except Exception as exc:
+            task.set_exception(exc)
+            raise
+        finally:
+            with self._lock:
+                self._pending.pop(category, None)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # A LAN secret is valid only on the host the operator selected.
+        return None
+
+
+class HttpWordRepository(WordRepository):
+    """Use the configured host for reads and authenticated cache misses."""
 
     def __init__(self, base_url: str, token: str = '', timeout: float = 10.0):
         self.base_url = str(base_url).rstrip('/')
         self.token = token or ''
         self.timeout = timeout
+        self._opener = urllib.request.build_opener(_NoRedirect())
 
-    def _get(self, path: str, params: dict | None = None):
+    def _request(self, path: str, params: dict | None = None, *, method='GET'):
         query = urllib.parse.urlencode({k: v for k, v in (params or {}).items()
                                         if v is not None and v != ''})
         url = self.base_url + path + (('?' + query) if query else '')
         headers = {'Accept': 'application/json'}
         if self.token:
             headers['Authorization'] = f'Bearer {self.token}'
-        req = urllib.request.Request(url, headers=headers, method='GET')
+        req = urllib.request.Request(url, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._opener.open(req, timeout=self.timeout if method == 'GET' else 600) as resp:
                 payload = json.loads(resp.read().decode('utf-8'))
         except urllib.error.HTTPError as e:
+            if e.code == 402:
+                from ..xiyou_keywords import CreditsExhausted
+                raise CreditsExhausted() from None
             if e.code == 401:
                 raise PermissionError('局域网词库访问令牌无效或缺失 (401)') from e
+            if e.code == 503:
+                raise RuntimeError('主机未配置西柚 MCP 或找词失败，请检查主机配置与网络') from None
             raise RuntimeError(f'词库服务返回 HTTP {e.code}') from e
         except urllib.error.URLError as e:
             raise ConnectionError(f'无法连接词库服务 {self.base_url}: {e.reason}') from e
@@ -129,24 +169,25 @@ class HttpWordRepository(WordRepository):
         return payload.get('data')
 
     def categories(self) -> list[dict]:
-        return self._get('/api/v1/categories') or []
+        return self._request('/api/v1/categories') or []
 
     def status(self, category: str) -> dict:
-        return self._get('/api/v1/status', {'category': category}) or {}
+        return self._request('/api/v1/status', {'category': category}) or {}
 
     def words(self, category: str, word_type: str = 'keyword') -> list[str]:
-        data = self._get('/api/v1/words',
+        data = self._request('/api/v1/words',
                          {'category': category, 'type': word_type}) or {}
         return data.get('words') or []
 
     def bank_rows(self, category: str) -> list[dict]:
-        data = self._get('/api/v1/bank', {'category': category}) or {}
+        data = self._request('/api/v1/bank', {'category': category}) or {}
         return data.get('rows') or []
 
     def refresh(self, category: str):
-        """Reserved: trigger a host-side Xiyou refresh. Final phase only."""
-        raise NotImplementedError(
-            '局域网在线刷新尚未开放；当前请在主机软件内点“立即找词”。')
+        status = self.status(category)
+        if status.get('status') == 'active' and any(status.get(t + '_count') for t in xs.WORD_TYPES):
+            return status
+        return self._request('/api/v1/wordbank/refresh', {'category': category}, method='POST')
 
 
 def default_db_path() -> str:

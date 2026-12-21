@@ -21,7 +21,7 @@ import json
 import os
 import re
 import zlib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from .keywords import normalized
 from . import xiyou_keywords as xk
@@ -315,45 +315,36 @@ def merge_system_bank(base_rows: list[dict], system_rows: list[dict]) -> list[di
     into the existing row and keeps the stronger priority/volume, so selecting
     a specific imported library never hides the system source marker.
     """
-    merged: dict[str, dict] = {}
-    order: list[str] = []
-
-    def key_of(r):
-        return normalized(str(r.get('norm') or r.get('phrase') or ''))
-
-    for r in base_rows:
-        k = key_of(r)
-        if not k:
+    # Uploaded libraries deliberately allow one phrase in different roles.
+    # Keep those roles separate and carry the system provenance into snapshot().
+    out = []
+    matches = {}
+    for row in base_rows:
+        key = normalized(row.get('phrase', ''))
+        if not key:
             continue
-        if k not in merged:
-            merged[k] = dict(r); order.append(k)
-        else:
-            old = merged[k]
-            for s in (r.get('sources') or []):
-                if s not in (old.setdefault('sources', [])):
-                    old['sources'].append(s)
-
-    for r in boost_rows(system_rows):
-        k = key_of(r)
-        if not k:
+        copy = dict(row, sources=list(row.get('sources') or []))
+        out.append(copy)
+        matches.setdefault(key, []).append(copy)
+    for row in boost_rows(system_rows):
+        key = normalized(row.get('phrase', ''))
+        if not key:
             continue
-        if k not in merged:
-            merged[k] = dict(r); order.append(k)
+        if key not in matches:
+            copy = dict(row, sources=list(row.get('sources') or [SYSTEM_SOURCE]))
+            out.append(copy)
+            matches[key] = [copy]
             continue
-        old = merged[k]
-        srcs = old.setdefault('sources', [])
-        for s in (r.get('sources') or [SYSTEM_SOURCE]):
-            if s not in srcs:
-                srcs.append(s)
-        if r.get('xiyou_system'):
+        for old in matches[key]:
+            old['sources'] = list(dict.fromkeys(old['sources'] + (row.get('sources') or [SYSTEM_SOURCE])))
             old['xiyou_system'] = True
-        for fld in ('priority', 'volume'):
-            try:
-                if float(r.get(fld) or 0) > float(old.get(fld) or 0):
-                    old[fld] = r[fld]
-            except (TypeError, ValueError):
-                pass
-    return [merged[k] for k in order]
+            if old.get('source_file_placements'):
+                old['source_file_placements'] = [*old['source_file_placements'],
+                    {'source': SYSTEM_SOURCE, 'role': old.get('kind') or old.get('role')}]
+            for field in ('priority', 'volume'):
+                if float(row.get(field) or 0) > float(old.get(field) or 0):
+                    old[field] = row[field]
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -472,28 +463,57 @@ def set_words(store, category: str, word_type: str, words, *,
               ttl_days: int = TTL_DAYS) -> dict:
     if word_type not in WORD_TYPES:
         raise ValueError(f'unknown word_type {word_type}; expected {WORD_TYPES}')
+    return save_buckets(store, category, {word_type: words}, ttl_days)[word_type]
+
+
+def save_buckets(store, category, buckets, ttl_days=TTL_DAYS):
+    """Publish all buckets in one transaction. Keep the last good package on error."""
     cc, base = parse_category(category)
-    full_cat = category if category.startswith(cc) else f'{cc}{base}'
-    uniq = _dedupe_keep_order(words)
-    now = datetime.now()
-    expires = (now.date() + timedelta(days=ttl_days)).isoformat()
-    key = kv_key(full_cat, word_type)
+    full_cat = cc + base
+    now = datetime.now(timezone.utc)
+    expires = (now + timedelta(days=ttl_days)).isoformat()
+    saved = {}
     with store.conn() as conn:
         ensure_kv_table(conn)
-        conn.execute('''
-            INSERT INTO xiyou_word_kv
-              (key,country,base_category,category,word_type,words_json,count,
-               updated_at,expires_at)
-            VALUES (?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(key) DO UPDATE SET
-              words_json=excluded.words_json, count=excluded.count,
-              updated_at=excluded.updated_at, expires_at=excluded.expires_at,
-              category=excluded.category
-        ''', (key, cc, base, full_cat, word_type,
-              json.dumps(uniq, ensure_ascii=False), len(uniq),
-              now.isoformat(timespec='seconds'), expires))
-        conn.commit()
-    return {'key': key, 'count': len(uniq), 'expires_at': expires}
+        with conn:
+            for word_type, words in buckets.items():
+                if word_type not in WORD_TYPES:
+                    raise ValueError('无效词类')
+                uniq = _dedupe_keep_order(words)
+                key = kv_key(full_cat, word_type)
+                conn.execute('''
+                    INSERT INTO xiyou_word_kv
+                      (key,country,base_category,category,word_type,words_json,count,
+                       updated_at,expires_at)
+                    VALUES (?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(key) DO UPDATE SET
+                      words_json=excluded.words_json, count=excluded.count,
+                      updated_at=excluded.updated_at, expires_at=excluded.expires_at,
+                      category=excluded.category
+                ''', (key, cc, base, full_cat, word_type,
+                      json.dumps(uniq, ensure_ascii=False), len(uniq),
+                      now.isoformat(), expires))
+                saved[word_type] = {'key': key, 'count': len(uniq), 'expires_at': expires}
+    return saved
+
+
+def expiry_time(value):
+    """Older databases used a local calendar date. New packages use an exact UTC instant."""
+    try:
+        return datetime.fromisoformat(value).astimezone(timezone.utc)
+    except (ValueError, TypeError):
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+
+def purge_expired(conn, now=None):
+    """Expire all three lists together, never deleting a concurrent fresh replacement."""
+    now = now or datetime.now(timezone.utc)
+    with conn:
+        for row in conn.execute('SELECT DISTINCT category,expires_at FROM xiyou_word_kv').fetchall():
+            if expiry_time(row[1]) <= now:
+                conn.execute("""DELETE FROM xiyou_word_kv WHERE category=? AND EXISTS
+                    (SELECT 1 FROM xiyou_word_kv WHERE category=? AND expires_at=?)""",
+                    (row[0], row[0], row[1]))
 
 
 def get_words(store, category: str, word_type: str, *,
@@ -502,6 +522,7 @@ def get_words(store, category: str, word_type: str, *,
     try:
         with store.conn() as conn:
             ensure_kv_table(conn)
+            purge_expired(conn)
             row = conn.execute(
                 'SELECT words_json,expires_at FROM xiyou_word_kv WHERE key=?',
                 (key,)).fetchone()
@@ -509,10 +530,9 @@ def get_words(store, category: str, word_type: str, *,
         return []
     if row is None:
         return []
-    if fresh_only:
-        exp = _parse_date(row['expires_at'])
-        if exp is None or datetime.now().date() > exp:
-            return []
+    # fresh_only remains accepted for compatibility; stale words are never served.
+    if expiry_time(row['expires_at']) <= datetime.now(timezone.utc):
+        return []
     try:
         data = json.loads(row['words_json'] or '[]')
         return [str(x) for x in data]
@@ -520,17 +540,15 @@ def get_words(store, category: str, word_type: str, *,
         return []
 
 
-def _kv_summary(store, category: str) -> dict | None:
+def kv_summary(store, category: str) -> dict | None:
     cc, base = parse_category(category)
-    try:
-        with store.conn() as conn:
-            ensure_kv_table(conn)
-            rows = conn.execute('''
-                SELECT word_type,count,updated_at,expires_at
-                FROM xiyou_word_kv WHERE country=? AND base_category=?
-            ''', (cc, base)).fetchall()
-    except Exception:
-        return None
+    # A locked/unreadable DB must not be mistaken for a billable cache miss.
+    with store.conn() as conn:
+        ensure_kv_table(conn)
+        rows = conn.execute('''
+            SELECT word_type,count,updated_at,expires_at
+            FROM xiyou_word_kv WHERE country=? AND base_category=?
+        ''', (cc, base)).fetchall()
     if not rows:
         return None
     counts = {t: 0 for t in WORD_TYPES}
@@ -541,17 +559,18 @@ def _kv_summary(store, category: str) -> dict | None:
             updated.append(r['updated_at'])
         if r['expires_at']:
             expires.append(r['expires_at'])
-    last_d = max(_parse_date(x) for x in updated if _parse_date(x)) if updated else None
-    exp_d = min(_parse_date(x) for x in expires if _parse_date(x)) if expires else None
-    today = datetime.now().date()
-    days_left = (exp_d - today).days if exp_d else None
-    status = 'active' if exp_d and days_left >= 0 else 'expired'
+    from math import ceil
+    last_d = max(updated, default=None)
+    exp_d = min(map(expiry_time, expires), default=None)
+    seconds = (exp_d - datetime.now(timezone.utc)).total_seconds() if exp_d else 0
+    days_left = ceil(seconds / 86400)
+    status = 'active' if seconds > 0 else 'expired'
     return {
         'exists': True,
         'keyword_count': counts['keyword'],
         'longtail_count': counts['longtail'],
         'attribute_count': counts['attribute'],
-        'last_sync': last_d.isoformat() if last_d else None,
+        'last_sync': last_d,
         'expires_at': exp_d.isoformat() if exp_d else None,
         'days_left': days_left,
         'status': status,
@@ -576,8 +595,15 @@ def kv_bank_rows(store, category: str) -> list[dict]:
         'attribute': ('attribute', '西柚属性'),
     }
     rows: list[dict] = []
+    cc, base = parse_category(category)
+    with store.conn() as conn:
+        ensure_kv_table(conn)
+        purge_expired(conn)
+        package = dict(conn.execute(
+            'SELECT word_type,words_json FROM xiyou_word_kv WHERE country=? AND base_category=?',
+            (cc, base)).fetchall())
     for wtype, (role, sub) in role_map.items():
-        for phrase in get_words(store, category, wtype):
+        for phrase in json.loads(package.get(wtype, '[]')):
             norm = normalized(phrase)
             rows.append({
                 'id': _stable_id(norm or phrase),
@@ -616,7 +642,9 @@ def fetch_category_kv(store, category: str, *, url: str | None = None,
     if not url:
         raise ValueError('缺少西柚 MCP URL：请在选词界面粘贴链接或设置 xiyou_mcp_url')
 
-    seeds = list(seeds or COUNTRIES[cc]['seeds'])
+    from .xiyou_catalog import SEEDS, bucket
+    major_seeds = SEEDS[cc].get(base)
+    seeds = list(seeds or major_seeds or COUNTRIES[cc]['seeds'])
     best: dict[str, dict] = {}
     cost = 0.0
     filtered: dict[str, int] = {}
@@ -629,16 +657,28 @@ def fetch_category_kv(store, category: str, *, url: str | None = None,
                 url, seed, country=cc, page_size=page_size,
                 intent_summary=f'实时获取{COUNTRIES[cc]["zh"]}{base}关键词/长尾/属性',
                 user_task='建立软件可按键调用的轻量西柚系统词库KV')
+            if isinstance(payload, dict):
+                xk.check_credits({k: v for k, v in payload.items() if k != 'data'})
+            if not isinstance(payload, dict) or payload.get('success') is False or payload.get('error') or not (
+                    isinstance(payload.get('data'), dict) and isinstance(payload['data'].get('list'), list)):
+                xk.check_credits(payload)
+                raise ValueError('invalid response')
+        except xk.CreditsExhausted:
+            raise
         except Exception as exc:
-            if verbose:
-                print(f'[xiyou-kv] {seed}: ERROR {str(exc)[:160]}')
-            continue
+            xk.check_credits(exc)
+            raise RuntimeError('西柚找词失败，请检查主机 MCP 链接与网络') from None
         cost += float(payload.get('cost_credits') or 0)
         for it in ((payload.get('data') or {}).get('list') or []):
             phrase = str(it.get('searchTerm') or '').strip()
             if not phrase:
                 continue
-            ok, why = kv_accepted(phrase, cc)
+            if major_seeds:
+                kind = bucket(phrase, cc, base)
+                ok, why = bool(kind), 'category'
+            else:
+                ok, why = kv_accepted(phrase, cc)
+                kind = classify_word(phrase, cc)
             if not ok:
                 k = why.split(':', 1)[0]
                 filtered[k] = filtered.get(k, 0) + 1
@@ -649,16 +689,17 @@ def fetch_category_kv(store, category: str, *, url: str | None = None,
             norm = normalized(phrase)
             prev = best.get(norm)
             if prev is None or rank_i < prev['rank']:
-                best[norm] = {'phrase': phrase, 'rank': rank_i}
-        time.sleep(sleep_s)
+                best[norm] = {'phrase': phrase, 'rank': rank_i, 'kind': kind}
+        if seed != seeds[-1]:
+            time.sleep(sleep_s)
 
     buckets = {t: [] for t in WORD_TYPES}
     for item in sorted(best.values(), key=lambda x: x['rank']):
-        buckets[classify_word(item['phrase'], cc)].append(item['phrase'])
+        buckets[item['kind']].append(item['phrase'])
 
-    saved = {}
-    for wtype, words in buckets.items():
-        saved[wtype] = set_words(store, category, wtype, words)
+    if not best:
+        raise ValueError('西柚未返回可用词，请检查类目和站点')
+    saved = save_buckets(store, category, buckets)
 
     summary = kv_status(store, category)
     summary.update({'cost_credits': round(cost, 2), 'filtered': filtered,
@@ -696,7 +737,7 @@ def reclean_category_kv(store, category: str) -> dict:
 
 
 def kv_status(store, category: str) -> dict:
-    summary = _kv_summary(store, category)
+    summary = kv_summary(store, category)
     if summary is not None:
         return summary
     # Fall back to the legacy batch/snapshot status.

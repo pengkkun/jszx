@@ -1,13 +1,6 @@
-"""LAN sharing and online-update extension points.
+"""Shared Xiyou word bank and independent software update helpers.
 
-This package is intentionally additive: the desktop worker/UI do not import it
-yet. It reserves the seams for the final multi-machine deployment:
-
-* :class:`~app.lan.word_repo.LocalWordRepository` reads the shared Xiyou KV
-  word bank from the host SQLite database.
-* :class:`~app.lan.word_repo.HttpWordRepository` is the future LAN client that
-  reads the same contract over HTTP.
-* :func:`app.lan.server.create_server` exposes read-only JSON endpoints.
-* :class:`app.lan.updater.GiteeUpdateProvider` / ``check_for_updates`` reserve
-  the Gitee-based software update flow. Download/apply is not wired yet.
+ManagedWordRepository owns the host KV cache and MCP refresh operations.
+HttpWordRepository connects desktop clients to the authenticated LAN service.
+The Gitee updater only checks for releases.
 """

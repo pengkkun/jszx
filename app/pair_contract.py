@@ -1,0 +1,42 @@
+"""Short title + Item Highlight policy shared by review, approval and export."""
+import hashlib
+import re
+
+
+def is_pair(assigned):
+    return str((assigned or {}).get('writer_rule_version', '')).startswith(('v142', 'v150'))
+
+
+def highlight_min(assigned):
+    return 110 if str(assigned.get('writer_rule_version', '')).startswith('v150') else 120
+
+
+def highlight_hash(bullets):
+    return hashlib.sha256(((bullets or [''])[0] or '').encode('utf8')).hexdigest()
+
+
+def errors(title, bullets, assigned):
+    title = (title or '').strip()
+    text = ((bullets or [''])[0] or '').strip()
+    low = highlight_min(assigned)
+    result = []
+    if not 65 <= len(title) <= 75:
+        result.append('错误：短标题必须为 65–75 字符')
+    if not low <= len(text) <= 125:
+        result.append(f'错误：亮点必须为 {low}–125 字符')
+    if not re.fullmatch(r'[^,，\n]+(?:, [^,，\n]+)*', text):
+        result.append('错误：亮点组间使用英文逗号加空格，末尾不加逗号')
+    if low == 110:
+        from .short_pair_v150 import unsupported_claims, holiday_present
+        facts = assigned.get('fact_evidence') or {}
+        unsupported = unsupported_claims(title + ' ' + text, facts.get('claims') or {})
+        if unsupported:
+            result.append('错误：缺少商品证据：' + '、'.join(unsupported))
+        tags = assigned.get('vision_tags') or {}
+        if tags.get('holiday') in ('christmas', 'halloween') and not all(
+                holiday_present(s, tags) for s in (title, text)):
+            result.append('错误：节日款标题和亮点均须包含对应节日词')
+    human = assigned.get('human_review') or {}
+    if human.get('approved') and human.get('highlight_sha256') != highlight_hash(bullets):
+        result.append('错误：亮点与确认版本不一致，请保存并重新确认')
+    return result
