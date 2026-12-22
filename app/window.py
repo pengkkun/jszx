@@ -1144,7 +1144,7 @@ class MainWindow(QMainWindow):
             return
         wordbank_ui.configure(self)
 
-    def choose_batch_categories(self, allow_system=True, *, experiment=False):
+    def choose_batch_categories(self, allow_system=True, *, experiment=False, uk_upper=False):
         """Choose ONE writing policy but MULTIPLE source Excel libraries."""
         libraries=self.store.libraries()
         libraries=[x for x in libraries if x.get('word_count',0)>0]
@@ -1159,6 +1159,8 @@ class MainWindow(QMainWindow):
         group=QHBoxLayout();group.addWidget(QLabel('本批商品的标题类目：'))
         target=QComboBox()
         target_categories=sorted({x['writing_category'] for x in libraries if x.get('writing_category') and x['writing_category']!='未分类·待整理'})
+        if uk_upper and any(c.startswith(('UK女士上衣','UK女士外套','UK女士卫衣','上衣·')) for c in target_categories):
+            target_categories.extend(c for c in ('UK女士上衣','UK女士外套') if c not in target_categories)
         for category in target_categories:target.addItem(category,category)
         group.addWidget(target,1);layout.addLayout(group)
         layout.addWidget(QLabel('勾选参加匹配的源词库（支持多选）：'))
@@ -1194,7 +1196,10 @@ class MainWindow(QMainWindow):
             # Only preselect books matching the chosen product category.
             # The user may freely check other source books as additional pools.
             for leaf,lib in all_leaf:
-                leaf.setCheckState(0,Qt.CheckState.Checked if lib['writing_category']==category else Qt.CheckState.Unchecked)
+                source = lib.get('writing_category') or ''
+                matches = source == category or (category == 'UK女士上衣' and
+                                                  (source == 'UK女士卫衣' or source.startswith('上衣·')))
+                leaf.setCheckState(0,Qt.CheckState.Checked if matches else Qt.CheckState.Unchecked)
         target.currentIndexChanged.connect(suggest_check)
         suggest_check()
 
@@ -1257,10 +1262,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(mode_box)
         layout.addWidget(QLabel('AI 后端：'))
         backend_box=QComboBox()
-        backend_box.addItem('DeepSeek 兼容直连（英国女士裤装短标题仅调用识图）','deepseek')
+        backend_box.addItem('DeepSeek 兼容直连（英国女士裤装、上衣和外套短标题仅调用识图）','deepseek')
         backend_box.addItem('Kimi 托管智能体（云端会话，保留可选）','kimi')
         layout.addWidget(backend_box)
-        note=QLabel('英国女士裤装短标题选 DeepSeek 时，同一 SKU 最多发送 3 张图及品名、类目。词库、标题和亮点在本机处理，识图结果可复用。Kimi 使用 v142。')
+        note=QLabel('英国女士裤装、上衣和外套短标题选 DeepSeek 时，同一 SKU 最多发送 3 张图及品名、类目。词库、标题和亮点在本机处理，识图结果可复用。Kimi 使用 v142。')
         note.setWordWrap(True);note.setObjectName('muted');layout.addWidget(note)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         layout.addWidget(buttons)
@@ -1284,7 +1289,7 @@ class MainWindow(QMainWindow):
             self.warn('AI 服务未配置','请先在「AI 模型设置」填写 API Key 和模型 ID。');return
         if not self.store.keywords():
             self.warn('关键词库为空','请先导入关键词，否则无法分配精准长尾词');return
-        scope=self.choose_batch_categories()
+        scope=self.choose_batch_categories(uk_upper=mode=='short_pair' and backend=='deepseek')
         if scope is None:return
         selected_categories,default_locale,selected_library_ids,use_xiyou_system=scope
         all_rows=self.store.keywords_from_libraries(selected_library_ids,selected_categories[0])
@@ -1504,7 +1509,7 @@ class MainWindow(QMainWindow):
         self.highlight_edit.setPlainText(hl or '')
         if is_short_pair:
             self.title_header_label.setText('标题复核 · 65–75字符 · 来源可追溯')
-            self.title_edit.setPlaceholderText('AI生成65–75字符短标题；两个互补搜索长尾，优先有来源的真实卖点。')
+            self.title_edit.setPlaceholderText('65–75字符短标题；两个互补搜索长尾，优先有来源的真实卖点。')
             low = pair_contract.highlight_min(d['assigned'])
             self.highlight_header_label.setText(f'亮点复核 · {low}–125字符 · 组间英文逗号分隔')
             self.highlight_header_label.setVisible(True)
@@ -1533,7 +1538,16 @@ class MainWindow(QMainWindow):
                 texts.append('已人工编辑，以下为原生成稿的词组和来源，请复核改动。')
             if assign.get('core_words'):
                 from .uk_heads import TITLE_SEPARATOR, head_of
+                from . import uk_upper
+                if assign.get('writer_rule_version') == uk_upper.REVISION:
+                    from .uk_upper import head_of
+                    sources = assign['fact_evidence'].get('head_sources', {})
+                    texts.append('全部匹配大词及词库原词（含未采用）')
+                    for head, info in sources.items():
+                        texts.append(f"{head} ← {info['phrase']}　" + '、'.join(info['sources']))
                 heads = [head_of(part) for part in d['title'].split(TITLE_SEPARATOR) + hl.split(', ')]
+                if assign.get('writer_rule_version')==uk_upper.REVISION and not assign.get('manually_edited'):
+                    heads = assign['core_words']
                 if len(heads) >= 3 and all(heads):
                     texts.append(f'标题大词：{heads[0]} / {heads[1]}　亮点大词（{len(heads)-2} 组）：' + ' / '.join(heads[2:]))
             for i,t in enumerate(sel.get('tails') or [],1):
@@ -1541,7 +1555,7 @@ class MainWindow(QMainWindow):
             for i,g in enumerate(sel.get('cycle_groups') or [],1):
                 if isinstance(g,dict):
                     attrs=g.get('attributes') or []
-                    texts.append(f'亮点组{i}：'+' '.join([*attrs,g.get('keyword','')]))
+                    texts.append(f'亮点组{i}：'+(g.get('text') or ' '.join([*attrs,g.get('keyword','')])))
             for n in (assign.get('source_notes') or []):
                 if isinstance(n,dict):texts.append('来源：'+str(n.get('phrase',''))+'（'+str(n.get('operation',''))+'）'+'、'.join(n.get('sources') or []))
             for k,obs in (assign.get('vision_facts') or {}).items():

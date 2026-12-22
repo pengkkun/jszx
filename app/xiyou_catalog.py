@@ -36,11 +36,11 @@ SEEDS = {
     },
 }
 MAJORS = {
-    '家居服': r'睡衣|睡裤|家居服|睡裙|pyjamas?|pajamas?|nightwear',
+    '家居服': r'睡衣|睡裤|家居服|睡裙|pyjamas?|pajamas?|nightwear|robes?',
     '鞋子': r'鞋|靴|shoes?|boots?|sneakers?|trainers?',
-    '外套': r'外套|夹克|风衣|大衣|羽绒服|棉服|马甲|jackets?|coats?|parkas?|gilets?',
+    '外套': r'外套|夹克|风衣|大衣|羽绒服|棉服|马甲|jackets?|coats?|parkas?|gilets?|blazers?|waistcoats?|windbreakers?|cardigans?|ponchos?|shrugs?|boleros?|\bvests?\b|out(?:er)?wear',
     '裤子': r'裤|连袜|leggings?|trousers?|joggers?|tights?|pants?|jeans|bottoms',
-    '上衣': r'上衣|卫衣|衬衫|毛衣|针织衫|T恤|背心|短袖|长袖|tops?|shirts?|hoodies?|jumpers?|blouses?',
+    '上衣': r'上衣|卫衣|衬衫|毛衣|针织衫|T恤|背心|短袖|长袖|tops?|shirts?|hoodies?|jumpers?|blouses?|sweaters?|activewear|pullovers?|cover[ -]?ups?',
 }
 COUNTRY_NAMES = {'英国':'UK', '德国':'DE', '法国':'FR', '意大利':'IT'}
 LOCALES = {'en_GB':'UK', 'de_DE':'DE', 'fr_FR':'FR', 'it_IT':'IT'}
@@ -84,6 +84,12 @@ NOUNS = {
 NOUNS = {k: set(v.split()) for k, v in NOUNS.items()}
 
 
+UK_NOUNS = {k: set(v) for k, v in NOUNS.items()}
+UK_NOUNS['上衣'].update('pullovers tunic tunics knitwear activewear cardigan cardigans shrug shrugs bolero boleros coverup coverups'.split())
+UK_NOUNS['外套'].update('blazer blazers cardigan cardigans waistcoat waistcoats vest vests outwear bodywarmer bodywarmers windbreaker windbreakers poncho ponchos shrug shrugs bolero boleros bomber bombers'.split())
+UK_NOUNS['家居服'].update(('robe', 'robes'))
+
+
 def bucket(phrase, country, major):
     from . import xiyou_system as xs
     p = phrase.casefold()
@@ -93,11 +99,14 @@ def bucket(phrase, country, major):
             or words & (set('men mens man boys boy girls girl kids kid baby toddler children maternity'.split())
                         | xs._LOCAL_EXCLUDE.get(country, set()))):
         return None
-    if any(words & names for kind, names in NOUNS.items() if kind != major):
+    nouns = UK_NOUNS if country == 'UK' else NOUNS
+    if country == 'UK':
+        words = set(re.findall(r'\w+', re.sub(r'\b(cover|body)[ -](ups?|warmers?)\b', r'\1\2', p)))
+    if any(words & (names - nouns[major]) for kind, names in nouns.items() if kind != major):
         return None
     if major == '裤子':
         return xs.classify_word(phrase, country) if xs.kv_accepted(phrase, country)[0] else None
-    if not words & NOUNS[major]:
+    if not words & nouns[major]:
         # Never treat an unknown product noun as an attribute.
         allowed = set('warm thermal cotton soft fleece lined thick long short sleeve sleeves slim fit breathable lightweight'.split())
         if country == 'UK' and words and words <= allowed:

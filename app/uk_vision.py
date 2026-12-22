@@ -1,4 +1,4 @@
-"""One visual observation per UK bottoms parent. No keyword bank or copy is sent."""
+"""One visual observation per UK garment parent. No keyword bank or copy is sent."""
 from hashlib import sha256
 import json
 from urllib.parse import urlsplit
@@ -66,6 +66,11 @@ def parse_observation(raw):
 
 
 def observe(cfg, product, members, store):
+    from . import uk_upper
+    upper = product.get('selected_keyword_category') in uk_upper.CATEGORIES
+    system, schema, details, parser, label = (
+        (uk_upper.PROMPT, uk_upper.SCHEMA, uk_upper.DETAILS, uk_upper.parse, 'UK上装三图事实识别')
+        if upper else (PROMPT, SCHEMA, DETAILS, parse_observation, STAGE))
     selection = winter_three_images(members, product.get('image_representative_sku') or product['sku'])
     urls = selection['candidate_urls'] or product.get('image_candidates') or product.get('images') or []
     # Supplier workbooks often put a size chart in slot 2. Prefer the main and two detail views.
@@ -76,9 +81,9 @@ def observe(cfg, product, members, store):
         raise AIError('同一款商品没有可用图片，未调用 AI。请核对主图或图片链接。')
     model = cfg.vision_model or cfg.model
     fields = {k: product.get(k) for k in ('name', 'selected_keyword_category')}
-    prompt = json.dumps({'product': fields, 'enums': SCHEMA, 'features': DETAILS},
+    prompt = json.dumps({'product': fields, 'enums': schema, 'features': details},
                         sort_keys=True, ensure_ascii=False, default=str)
-    identity = [PROMPT, prompt, product['sku'], product.get('attributes'), product.get('source_title_hints'),
+    identity = [system, prompt, product['sku'], product.get('attributes'), product.get('source_title_hints'),
                 selection['representative_sku'], product.get('member_skus'),
                 urlsplit(getattr(cfg, 'base_url', '')).hostname, model, list(urls), used,
                 [sha256(p.get('image_url', {}).get('url', '').encode()).hexdigest() for p in photos]]
@@ -87,14 +92,14 @@ def observe(cfg, product, members, store):
     cached = bool(obs)
     with collect() as usage:
         if not cached:
-            messages = [{'role': 'system', 'content': PROMPT},
+            messages = [{'role': 'system', 'content': system},
                         {'role': 'user', 'content': [{'type': 'text', 'text': prompt}, *photos]}]
-            with stage(STAGE):
+            with stage(label):
                 raw = engine.chat(cfg, messages, model=model, max_tokens=500,
                                   json_mode=True, max_attempts=1)
-            obs = parse_observation(extract_json(raw))
+            obs = parser(extract_json(raw))
             if obs['category'] != 'other' and obs['confidence'] != 'low':
-                store.cache_stage(key, STAGE, obs)
+                store.cache_stage(key, label, obs)
     return obs, dict(image_count=len(photos), failed_image_count=len(failed),
                      image_sku=selection['representative_sku'], vision_model=model,
                      cache_hit=cached, usage=summarize(usage))

@@ -1,0 +1,414 @@
+"""Joint allocation and review for UK tops and outerwear. No SKU-specific copy."""
+
+from bisect import bisect_right
+from collections import defaultdict
+from itertools import combinations
+
+from . import pair_contract
+from .keywords import normalized
+from .llm import AIError
+from .policy_v080 import violating_brands
+from .title_word_cap import word_cap_issues
+from .uk_grammar import has_title_connector
+from .uk_heads import TITLE_SEPARATOR
+from .uk_upper import BROAD, FEATURES, REVISION, facts_for, head_of, match_heads
+
+ORDER = [
+    'oversized',
+    'relaxed',
+    'fitted',
+    'boxy',
+    'cropped',
+    'mid_length',
+    'longline',
+    'structured',
+    'sleeveless',
+    'long_sleeve',
+    'short_sleeve',
+    'balloon',
+    'drop',
+    'hood',
+    'v_neck',
+    'crew_neck',
+    'high_neck',
+    'point_collar',
+    'stand_collar',
+    'button_front',
+    'open_front',
+    'zip',
+    'full_zip',
+    'belted',
+    'scallop',
+    'plain',
+    'checked',
+    'floral',
+    'camo',
+    'striped',
+    'printed',
+    'ribbed',
+    'knit',
+    'diamond',
+    'quilted',
+    'padded',
+    'winter',
+    'denim',
+]
+DISTINCTIVE = {
+    'v_neck',
+    'full_zip',
+    'hood',
+    'drawstring',
+    'plush_hood',
+    'camo',
+    'checked',
+    'striped',
+    'floral',
+    'high_neck',
+    'ribbed',
+    'knit',
+    'diamond',
+    'quilted',
+    'scallop',
+    'gold_buttons',
+    'lapels',
+    'denim',
+    'padded',
+}
+
+
+def noun(head):
+    return {'t-shirt': 'T-Shirt', 'cover-up': 'Cover-Up'}.get(head, head.capitalize())
+
+
+def title_detail(key):
+    words = FEATURES[key][1].split()
+    return ' '.join(
+        w
+        if w in ('a', 'an', 'the', 'and', 'at', 'down', 'inside', 'around')
+        else '-'.join(part.capitalize() for part in w.split('-'))
+        for w in words
+    )
+
+
+def title_parts(facts, head, first, plural=False):
+    keys = facts['features']
+    mods = [k for k in ORDER if k in keys and FEATURES[k][0]]
+    if head == 'hoodie':
+        mods = [k for k in mods if k != 'hood']
+    for n in range(3):
+        for prefix in combinations(mods, n):
+            if 'denim' in prefix and head != 'jacket':
+                continue
+            if head == 'jacket' and facts['category'] == 'gilet' and 'sleeveless' not in prefix:
+                continue
+            name = noun(head) + ('s' if plural else '')
+            base = ' '.join([*(FEATURES[k][0] for k in prefix), name])
+            if n and not first:
+                yield base, frozenset(prefix)
+            if n and first:
+                yield base + ' for Women', frozenset(prefix)
+            if n < 2:
+                for k in keys:
+                    if (
+                        k in prefix
+                        or k in ('winter', 'denim', 'plain')
+                        or (head == 'hoodie' and k == 'hood')
+                    ):
+                        continue
+                    part = base + ' with ' + title_detail(k)
+                    if first:
+                        part = "Women's " + part
+                    yield part, frozenset((*prefix, k))
+
+
+def allocations(facts):
+    heads = facts['core_heads']
+    # The primary name always leads when supplied. Reserve the remaining
+    # relevant nouns for highlights, regardless of the number of source rows.
+    if len(heads) < 2 or heads[0] in BROAD - {'top'}:
+        return
+    for second in heads[1:]:
+        rest = [h for h in heads[1:] if h != second]
+        if rest:
+            yield heads[0], second, rest, False
+        elif heads[0] in facts['plural_fallback']:
+            yield heads[0], second, [heads[0]], True
+
+
+def titles(facts, reserved):
+    for first, second, rest, plural in allocations(facts):
+        left = list(title_parts(facts, first, True, plural))
+        right = list(title_parts(facts, second, False))
+        # Different wording with the same facts leaves the same choices for
+        # the highlight. Keep the strongest title for each such state.
+        best = {}
+        for a, ka in left:
+            for b, kb in right:
+                if not 62 <= len(a) + len(b) <= 72 or ka & kb:
+                    continue
+                keys = ka | kb
+                if 'jacket' in rest and facts['category'] == 'gilet' and 'sleeveless' in keys:
+                    continue
+                if 'denim' in facts['features'] and 'denim' not in ka:
+                    continue
+                title = a + TITLE_SEPARATOR + b
+                norm = normalized(title)
+                if norm in reserved:
+                    continue
+                source = facts['head_sources'][second]
+                rank = (
+                    4 * (second not in BROAD)
+                    + min(4, source['weight'])
+                    + 3 * len(keys & DISTINCTIVE)
+                    + 2 * (' for Women' in a)
+                    - abs(len(title) - 70) / 4
+                    - 2 * (len(keys) > 3)
+                    - 2 * (a.startswith("Women's") and ' with ' in b)
+                )
+                if keys not in best or rank > best[keys][0]:
+                    best[keys] = (rank, title, keys, rest, plural)
+        yield from sorted(best.values(), key=lambda x: -x[0])
+
+
+def clauses(head, available):
+    """A group expresses one garment name with one or more observed details."""
+    name = noun(head)
+    keys = sorted(available - {'denim', 'winter'})
+    if head == 'jacket' and 'sleeveless' in available:
+        # A gilet is only a jacket when explicitly qualified as sleeveless.
+        keys = ['sleeveless']
+    for size in range(1, min(len(keys), 5) + 1):
+        for group in combinations(keys, size):
+            details = [FEATURES[k][1] for k in group]
+            attrs = frozenset(group)
+            if head == 'hoodie' and 'hood' in attrs:
+                continue
+            if size == 1:
+                if head == 'jacket' and 'sleeveless' in attrs:
+                    yield 'Sleeveless Jacket', attrs
+                    continue
+                yield name + ' with ' + details[0], attrs
+                if FEATURES[group[0]][0]:
+                    yield FEATURES[group[0]][0] + ' ' + name, attrs
+            elif size == 2:
+                yield name + ' with ' + ' and '.join(details), attrs
+                for i, k in enumerate(group):
+                    if FEATURES[k][0]:
+                        yield FEATURES[k][0] + ' ' + name + ' featuring ' + details[1 - i], attrs
+            else:
+                # Two coordinated pairs avoid both long comma lists and
+                # invented connective filler in a one-group highlight.
+                if size == 3:
+                    yield name + ' pairing ' + details[0] + ' with ' + ' and '.join(details[1:]), attrs
+                if size == 4:
+                    yield (
+                        name
+                        + ' combining '
+                        + ' and '.join(details[:2])
+                        + ' with '
+                        + ' and '.join(details[2:]),
+                        attrs,
+                    )
+                    yield (
+                        'This '
+                        + name.lower()
+                        + ' features '
+                        + ' and '.join(details[:2])
+                        + ' along with '
+                        + ' and '.join(details[2:]),
+                        attrs,
+                    )
+                for i, k in enumerate(group):
+                    if FEATURES[k][0]:
+                        rest = details[:i] + details[i + 1 :]
+                        start = FEATURES[k][0] + ' ' + name
+                        if size == 3:
+                            yield start + ' with ' + ' and '.join(rest), attrs
+                        else:
+                            yield (
+                                start
+                                + ' pairing '
+                                + ' and '.join(rest[:-2])
+                                + ' with '
+                                + ' and '.join(rest[-2:]),
+                                attrs,
+                            )
+
+
+def groups_for(heads, available, previous):
+    # Enumerate subsets from largest to smallest. The character budget and
+    # remaining facts bound group count, never a pre-set number of slots.
+    choices = {h: sorted((len(t), t, k) for t, k in clauses(h, available) if len(t) <= 125) for h in heads}
+    sizes = {h: [n for n, _, _ in options] for h, options in choices.items()}
+    for count in range(min(len(heads), len(available)), 0, -1):
+        found = False
+        for chosen in combinations(heads, count):
+            states = [('', frozenset(), [])]
+            for i, head in enumerate(chosen):
+                remaining = count - i - 1
+                buckets = defaultdict(list)
+                for text, used, slots in states:
+                    prefix_size = len(text) + 2 * bool(text)
+                    stop = bisect_right(sizes[head], 125 - prefix_size - 12 * remaining)
+                    start = 0 if remaining else bisect_right(sizes[head], 109 - prefix_size)
+                    for index in range(start, stop):
+                        _, part, keys = choices[head][index]
+                        if keys & used or len(available) - len(used) - len(keys) < remaining:
+                            continue
+                        size = prefix_size + len(part)
+                        full = text + ', ' + part if text else part
+                        slot = (head, part, keys)
+                        if not remaining:
+                            if normalized(full) not in previous and not word_cap_issues(full):
+                                found = True
+                                yield full, slots + [slot]
+                        else:
+                            bucket = buckets[size // 5]
+                            if len(bucket) < 6:
+                                bucket.append((full, used | keys, slots + [slot]))
+                states = [s for bucket in buckets.values() for s in bucket]
+        if found:
+            return
+
+
+def audit(title, text, facts):
+    if not facts.get('features') or not facts.get('core_heads'):
+        return ['错误：缺少上装商品属性或大词分配依据']
+    tails = title.split(TITLE_SEPARATOR)
+    if len(tails) != 2 or not has_title_connector(title):
+        return ['错误：标题须有两段长尾，以 - 分隔且包含 for 或 with']
+    parts = tails + text.split(', ')
+    heads = [head_of(part) for part in parts]
+    plan = next(
+        (
+            plan
+            for plan in allocations(facts)
+            if heads[:2] == list(plan[:2]) and set(heads[2:]) <= set(plan[2])
+        ),
+        None,
+    )
+    if not plan or len(set(heads[2:])) != len(heads[2:]) or not all(heads):
+        return ['错误：上装大词不匹配、重复或缺少词库来源']
+    used = set()
+    for i, (part, head) in enumerate(zip(parts, heads)):
+        options = (
+            title_parts(facts, head, i == 0, i == 0 and plan[3])
+            if i < 2
+            else clauses(head, facts['features'].keys() - used)
+        )
+        keys = next((keys for candidate, keys in options if candidate.casefold() == part.casefold()), None)
+        if (
+            i >= 2
+            and head == 'jacket'
+            and facts['category'] == 'gilet'
+            and not part.lower().startswith('sleeveless ')
+        ):
+            return ['错误：马甲不能使用没有无袖限定的 Jacket']
+        if not keys or keys & used or (i == 0 and 'denim' in facts['features'] and 'denim' not in keys):
+            return ['错误：上装属性缺乏依据、重复或词序不符']
+        used.update(keys)
+    if violating_brands(title + ' ' + text):
+        return ['错误：含有禁用品牌']
+    return ['错误：' + s for s in word_cap_issues(title) + word_cap_issues(text)]
+
+
+def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
+    facts = facts_for(product, obs)
+    matched = match_heads(rows, facts)
+    prior_titles, prior_keywords, prior_combos = reserved
+    winner = None
+    count = 0
+    options = sorted(titles(facts, prior_titles), key=lambda t: -t[0])
+    for value, title, used, rest, plural in options:
+        available = facts['features'].keys() - used
+        capacity = min(len(rest), len(available))
+        if winner and (capacity, value + 3) < winner[0][:2]:
+            continue
+        for text, slots in groups_for(rest, available, highlights):
+            count += 1
+            terms = [s[1] for s in slots]
+            novelty = int(frozenset(map(normalized, terms)) not in prior_combos) + int(
+                not prior_keywords.intersection(terms)
+            )
+            quality = int(len(text) <= 120) + novelty
+            repeated = sum(
+                max(0, text.casefold().count(w) - 1) for w in ('button', 'ribbed', ' with ', ' featuring ')
+            )
+            rank = (
+                len(slots),
+                value + quality,
+                -repeated,
+                text.startswith('This '),
+                -text.count(' pairing '),
+                -abs(len(text) - 115),
+                text,
+            )
+            if winner and rank <= winner[0]:
+                continue
+            if word_cap_issues(title) or violating_brands(title + ' ' + text):
+                continue
+            winner = rank, title, text, slots, plural, novelty, used
+    if not winner:
+        raise AIError(
+            f'需复核，已匹配大词 {" / ".join(facts["core_heads"])}，{len(facts["features"])} 项属性不足以组成合规且不重复的标题和亮点'
+        )
+    _, title, text, slots, plural, novelty, used = winner
+    tails = title.split(TITLE_SEPARATOR)
+    notes = []
+    for i, part in enumerate(tails + [s[1] for s in slots]):
+        h = head_of(part)
+        source = facts['head_sources'][h]
+        word = h
+        if plural and h == facts['core_heads'][0]:
+            source = facts['plural_fallback'][h][int(i == 0)]
+            word = h + 's' if i == 0 else h
+        notes.append(
+            {
+                'phrase': part,
+                'core_word': word,
+                'sources': source['sources'],
+                'operation': '仅提取大词，来自 ' + source['phrase'],
+            }
+        )
+    if plural:
+        facts['review_notes'].append('只有两个独立大词，已使用词库单独收录的单复数各一次，请复核')
+    groups = [{'keyword': part, 'text': part, 'attributes': sorted(keys)} for h, part, keys in slots]
+    scores = {
+        'facts': 25 if obs['confidence'] == 'high' else 20,
+        'search': min(25, 15 + sum(facts['head_sources'][head_of(p)]['weight'] for p in tails)),
+        'coverage': 15 * len({head_of(n['phrase']) for n in notes}) // len(facts['core_heads']),
+        'distinctive': min(20, 10 * len(used & DISTINCTIVE)),
+        'novelty': 5 * novelty,
+        'length': 5 if len(text) <= 120 else 3,
+    }
+    assigned = dict(
+        core_words=[n['core_word'] for n in notes],
+        writer_rule_version=REVISION,
+        selected_keyword_category=product['selected_keyword_category'],
+        backend=backend,
+        vision_tags=obs,
+        fact_evidence=facts,
+        source_notes=notes,
+        vision_facts={'可见细节': {'value': obs['evidence'], 'confidence': obs['confidence']}},
+        selected_composition={'tails': tails, 'cycle_groups': groups},
+        score=sum(scores.values()),
+        strategy='上装 · 优先覆盖不同大词',
+        score_breakdown=scores,
+        candidate_count=matched,
+        bank_count=len(rows),
+        pair_count=count,
+        needs_human_review=plural,
+        **meta,
+    )
+    issues = pair_contract.errors(title, [text], assigned)
+    if issues:
+        raise AIError(issues[0])
+    return {
+        'result': {
+            'title': title,
+            'highlight': text,
+            'issues': facts['review_notes'],
+            'mechanical_pass': True,
+        },
+        'assigned': assigned,
+    }

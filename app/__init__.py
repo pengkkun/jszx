@@ -3,6 +3,6 @@
 This is the sole source for the distributable application release version.
 Legacy writer-rule versions are deliberately independent from this value.
 """
-__version__ = '0.10.45'
+__version__ = '0.10.46'
 RELEASE_VERSION = f'v{__version__}'
 TITLE_CONTRACT_REVISION = 'v134_holiday_constraint_gate'

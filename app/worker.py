@@ -197,10 +197,14 @@ class GenerateWorker(QThread):
         if use_v150:
             from .short_pair_v150 import run_tagged_pair, prepare_tags
             from .uk_facts import CATEGORIES
+            from . import uk_upper
             try:
-                if cat in CATEGORIES:
+                if cat in CATEGORIES or cat in uk_upper.CATEGORIES:
                     from .uk_vision import observe
-                    from .uk_pair import compose
+                    if cat in uk_upper.CATEGORIES:
+                        from .uk_upper_pair import compose
+                    else:
+                        from .uk_pair import compose
                     from .uk_facts import family_sizes
                     from .keywords import normalized
                     obs, meta = observe(self.config, group, members, self.store)
@@ -267,12 +271,15 @@ class GenerateWorker(QThread):
         from .short_pair_v150 import cross_sku_is_shared_keyword
         from .uk_facts import REVISIONS
         from .uk_heads import shared_core_phrase
+        from . import uk_upper
         titles, keywords, combos = set(), set(), set()
         for draft in self.store.drafts():
             data = draft.get('assigned') or {}
             if (draft['sku'] == sku or data.get('selected_keyword_category') != category
                     or not str(data.get('writer_rule_version', '')).startswith('v150')
-                    or (not draft['approved'] and (draft['issues'] or data.get('needs_human_review')))):
+                    or (not draft['approved'] and (draft['issues'] or data.get('needs_human_review'))
+                        and (data.get('writer_rule_version') != uk_upper.REVISION or
+                             pair_contract.errors(draft['title'], draft['bullets'], data)))):
                 continue
             titles.add(normalized(draft['title']))
             if data.get('highlight_edited'):

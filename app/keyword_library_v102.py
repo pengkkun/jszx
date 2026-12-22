@@ -32,11 +32,11 @@ def classify_library(name, *, major=None, minor=None):
         big,child='家居服','睡衣'
     elif any(x in n for x in ('卫衣','sweatshirt','hoodie')):
         big,child='卫衣','卫衣'
-    elif any(x in n for x in ('外套','jacket','coat')):
+    elif any(x in n for x in ('外套','jacket','coat','马甲','gilet','blazer')):
         big,child='外套','外套'
     elif any(x in n for x in ('鞋','靴','shoes','boots','trainers','sneakers')):
         big,child='鞋子','鞋子'
-    elif any(x in n for x in ('衬衫','shirt','tops','上衣')):
+    elif any(x in n for x in ('衬衫','shirt','tops','上衣','毛衣','针织衫','jumper','sweater','blouse')):
         big,child='上衣','上衣'
     else:
         big,child='未分类','待整理'
@@ -46,6 +46,7 @@ def classify_library(name, *, major=None, minor=None):
         target=PYJAMAS_CATEGORY
     elif big=='裤子' and child=='牛仔裤':target='UK女士牛仔裤'
     elif big=='卫衣':target='UK女士卫衣'
+    elif big=='上衣':target='UK女士上衣'
     elif big=='外套':target='UK女士外套'
     else:target=f'{big}·{child}'
     # Do not route an explicitly labelled non-UK workbook to the UK cache.
