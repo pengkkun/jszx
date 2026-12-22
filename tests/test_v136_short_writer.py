@@ -117,3 +117,24 @@ def test_missing_requested_xiyou_stops_before_paid_ai(tmp_path):
     with patch('app.short_writer_v136.chat') as call, pytest.raises(ValueError, match='MCP'):
         run_comparison(AIConfig(api_key='mock'), P, ROWS, Store(tmp_path/'studio.db'), ('B',), repo)
     call.assert_not_called()
+
+
+def test_large_bank_retains_every_phrase_and_role_without_cell_addresses(tmp_path):
+    from app.ai_experiment_v136 import snapshot
+    long_ref = 'source.xlsx!A1' * 110000
+    rows = [
+        {'phrase':'thermal leggings', 'kind':'longtail', 'sources':[long_ref,'xiyou_system']},
+        {'phrase':'thermal leggings', 'kind':'core', 'sources':['terms.xlsx!A1'], 'volume':30},
+        {'phrase':'warm leggings', 'kind':'traffic', 'sources':['xiyou_system']},
+    ]
+    with patch('app.short_writer_v136.prepare_images_for_vision', return_value=([IMG], ['ok'], [])), \
+         patch('app.short_writer_v136.chat', return_value=json.dumps(OBJ)) as call:
+        result = run_short(AIConfig(api_key='mock'), P, rows, 'sweatshirt')
+    packet = json.loads(call.call_args.args[1][1]['content'][0]['text'])
+    assert 'bank_format' in packet and long_ref not in str(packet)
+    assert packet['complete_selected_bank'] == [
+        ['thermal leggings', [[1,'longtail','both'],[2,'core','uploaded',30]]],
+        ['warm leggings', [[3,'traffic','xiyou_system']]],
+    ]
+    assert result['bank_count'] == len(snapshot(rows)) == 3
+    assert result['title'] == TITLE and result['highlight'] == HIGHLIGHT
