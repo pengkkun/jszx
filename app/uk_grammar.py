@@ -3,7 +3,7 @@ from itertools import combinations
 from .uk_facts import LEXICON, HOLIDAYS, PATTERNS, compatible, nouns
 
 # Prefer English modifier order (shape, design, construction, purpose).
-ORDER = ('high_waist wide_band elastic_waist full ankle cropped footless footed stirrup '
+ORDER = ('plus_size high_waist wide_band elastic_waist full ankle cropped footless footed stirrup '
          'skinny regular loose wide flared tapered pull_on thick plain smooth '
          'christmas halloween faux_sheer ribbed fleece plush knit thermal yoga').split()
 
@@ -35,17 +35,31 @@ def title_parts(facts, first):
                     continue
                 used = selected | ({'yoga'} if head == 'yoga pants' else set())
                 suffixes = [' for Women'] if first else ['']
+                if not first and n == 1 and 'thermal' not in keys:
+                    suffixes.extend([' for Everyday Wear', ' for Layering'])
                 if not first and 'thermal' in keys and 'thermal' not in used and n == 1:
                     suffixes.extend([' for Winter',' for Cold Weather'])
                 if not first and 'thermal' in used and n == 1:
                     suffixes.extend([' for Everyday Wear',' for Winter Layering'])
                 if not first and n == 1 and selected & {'fleece','plush'} and 'thermal' in keys:
                     suffixes.append(' for Winter Layering')
+                if not first and head == primary and n == 1:
+                    for key, detail in TITLE_DETAILS.items():
+                        if key in keys and key not in used and compatible(used | {key}):
+                            yield f'{phrases[0]} {head.title()} with {detail}', used | {key}, head
                 for phrase in phrases:
                     for suffix in suffixes:
                         if phrase == 'Winter' and 'Winter' in suffix:
                             continue
                         yield f'{phrase} {head.title()}{suffix}', used, head
+
+
+TITLE_DETAILS = {
+    'wide_band': 'a Wide Waistband', 'high_waist': 'a High Waist',
+    'elastic_waist': 'an Elasticated Waist', 'fleece': 'a Fleece Lining',
+    'plush': 'a Plush Lining', 'faux_sheer': 'a Sheer Look',
+    'pockets': 'Pockets', 'ribbed': 'a Ribbed Finish',
+}
 
 
 def endings(facts):
@@ -66,12 +80,70 @@ def endings(facts):
     return result
 
 
-def render(group):
-    return ' and '.join(group['attributes']) + ' on ' + group['keyword']
-
-
 def display_title(text):
     for modifier in ('Fleece Lined','Plush Lined','Faux Sheer','High Waisted','Full Length',
                      'Pull On','Ankle Length','Wide Leg','Slim Fit','Loose Fit'):
         text = text.replace(modifier,modifier.replace(' ','-'))
     return text
+
+
+# Surface forms are reversible so edits can be checked without trusting saved slots.
+DESCRIPTIONS = {
+    'skinny': 'a close fit', 'smooth': 'a smooth outer finish',
+    'pull_on': 'a pull-on style', 'footed': 'covered toes',
+    'ankle': 'an ankle-length cut', 'full': 'a full-length cut',
+    'faux_sheer': 'a sheer look',
+    'logo_patch': 'a decorative patch', 'plain': 'a plain finish',
+    'fleece': 'a fleece lining', 'thick': 'thick fabric',
+    'wide': 'a wide leg', 'knit': 'a knitted texture',
+    'elastic_waist': 'an elasticated waistband', 'printed': 'a printed design',
+    'high_waist': 'a high waist', 'cropped': 'a cropped cut',
+    'bow': 'a bow detail', 'denim': 'a denim finish',
+}
+for _key, (_, _label) in LEXICON.items():
+    DESCRIPTIONS.setdefault(_key, ('' if _key in {'stirrup','pockets','tapered','flared'} else 'a ') + _label.lower())
+
+MODIFIERS = {
+    'skinny': 'close-fitting', 'loose': 'relaxed-fit', 'regular': 'regular-fit',
+    'full': 'full-length', 'cropped': 'cropped', 'ankle': 'ankle-length',
+    'footed': 'footed', 'footless': 'footless', 'pull_on': 'pull-on',
+    'high_waist': 'high-waisted', 'plain': 'plain', 'ribbed': 'ribbed',
+    'tapered': 'tapered', 'fleece': 'fleece-lined', 'knit': 'knitted',
+    'thick': 'thick', 'smooth': 'smooth', 'flared': 'flared',
+}
+LEGACY_ATTRS = {v.lower(): k for k, (_, v) in LEXICON.items()}
+BY_DESCRIPTION = {v: k for k, v in DESCRIPTIONS.items()}
+BY_MODIFIER = {v: k for k, v in MODIFIERS.items()}
+
+
+def group_forms(keyword, x, y):
+    """Return a short menu of natural forms with the same two facts and search intent."""
+    head, sep, context = keyword.lower().partition(' for ')
+    suffix = sep + context
+    a, b = DESCRIPTIONS[x], DESCRIPTIONS[y]
+    yield f'{head} with {a} and {b}{suffix}'
+    yield f'{head} featuring {a} and {b}{suffix}'
+    if ' ' not in head:
+        for first, second in ((x, y), (y, x)):
+            if first in MODIFIERS:
+                yield f'{MODIFIERS[first]} {head} with {DESCRIPTIONS[second]}{suffix}'
+
+
+def parse_group(text):
+    """Recover keyword and semantic IDs, including the original on-form for saved drafts."""
+    raw = text.lower()
+    if ' on ' in raw:
+        desc, _, kw = raw.rpartition(' on ')
+        return kw, [LEGACY_ATTRS.get(v) for v in desc.split(' and ')]
+    body, sep, context = raw.partition(' for ')
+    head, _, details = body.partition(' featuring ' if ' featuring ' in body else ' with ')
+    a, join, b = details.partition(' and ')
+    if join:
+        keys = [BY_DESCRIPTION.get(a), BY_DESCRIPTION.get(b)]
+    else:
+        modifier, _, head = head.partition(' ')
+        keys = [BY_MODIFIER.get(modifier), BY_DESCRIPTION.get(a)]
+    kw = head + sep + context
+    if not all(keys) or raw not in group_forms(kw, *keys):
+        return '', []
+    return kw, keys

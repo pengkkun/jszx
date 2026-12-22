@@ -1,8 +1,8 @@
-> 当前补充说明见 [西柚词库使用说明](docs/西柚词库使用说明.md)。桌面端已接入独立 xiyou.db，批次合并在 GenerateWorker._batch_bank。v150 在 prepare_tags 中调用视觉模型，在分配锁内读取已保存的同类目草稿去重。短标题审核与导出共同使用 app/pair_contract.py。下文的旧接口和待办以实际代码为准。
+> 当前补充说明见 [西柚词库使用说明](docs/西柚词库使用说明.md)。桌面端已接入独立 xiyou.db，批次合并在 GenerateWorker._batch_bank。UK 女士裤装在 uk_vision.observe 中调用视觉模型，其他 v150 类目沿用 prepare_tags，在分配锁内读取已保存的同类目草稿去重。短标题审核与导出共同使用 app/pair_contract.py。下文的旧接口和待办以实际代码为准。
 
 # JSZX 无敌标题王 · AI 交接与项目全景说明
 
-> 最后更新：2026-12-21　对应版本：`app/__init__.py` = **0.10.41**
+> 最后更新：2026-12-22　对应版本：`app/__init__.py` = **0.10.43**
 > 本文档面向任何接手本仓库的 AI / 开发者，目标是不依赖历史对话也能理解项目、找到真正生效的代码、按既定规则修改并验证。
 > 规则类结论以**当前代码常量与用户最新口头确认为准**；历史 `README_v*.md` 只记录演进过程，部分长度/结构口径已被 v150 取代，不要直接照搬旧 README 的数字。
 
@@ -21,7 +21,8 @@
 
 生成路线有两代，务必区分：
 
-- **当前主链路（确定性本地组装，低成本）**：`app/short_pair_v150.py` + `app/fact_compose_v150.py` + `app/bottoms_vocab_v150.py`，由 `app/worker.py` 的短对流程调用。不依赖大模型即可稳定出稿，是本说明重点。
+- **英国女士裤装短标题与亮点**由 `worker.py` 调用 `uk_vision.observe` 读取同一 SKU 的最多三张图，再运行 `uk_pair.compose`。商品证据在 `uk_facts.py`，本地英文句式及反向解析在 `uk_grammar.py`，生成、编辑与导出统一经过 `pair_contract.py` 和 `uk_audit.py`。新旧规则版本均需审核。优先运行 `tests/test_uk_joint.py`、`tests/test_shared_bank.py` 和 `tests/test_sync_uk.py`。
+- **其他 v150 类目**：`app/short_pair_v150.py` + `app/fact_compose_v150.py` + `app/bottoms_vocab_v150.py`，由 `app/worker.py` 的短对流程调用。不依赖大模型即可稳定出稿，下文旧版说明主要介绍此路径。
 - **历史/实验链路**：Kimi/DeepSeek 等 LLM 生成（`app/llm.py`、`app/kimi_*.py`、`app/short_writer_v136.py`、`app/short_pair_v142.py` 等）与大量 `title_v0xx.py / policy_v0xx.py / *_v1xx.py` 版本化模块。它们仍被部分旧测试和旧类目（外套/睡衣/冬装约束求解）引用，但**不是保暖裤 v150 主路径**。修 bug 前先确认调用方，不要默认改最新版本号文件就是生效文件。
 
 ---

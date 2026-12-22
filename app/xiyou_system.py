@@ -338,6 +338,9 @@ def merge_system_bank(base_rows: list[dict], system_rows: list[dict]) -> list[di
         for old in matches[key]:
             old['sources'] = list(dict.fromkeys(old['sources'] + (row.get('sources') or [SYSTEM_SOURCE])))
             old['xiyou_system'] = True
+            for field in ('xiyou_subcategory', 'xiyou_position'):
+                if field in row:
+                    old[field] = row[field]
             if old.get('source_file_placements'):
                 old['source_file_placements'] = [*old['source_file_placements'],
                     {'source': SYSTEM_SOURCE, 'role': old.get('kind') or old.get('role')}]
@@ -603,9 +606,16 @@ def kv_bank_rows(store, category: str) -> list[dict]:
             'SELECT word_type,words_json FROM xiyou_word_kv WHERE country=? AND base_category=?',
             (cc, base)).fetchall())
     for wtype, (role, sub) in role_map.items():
-        for phrase in json.loads(package.get(wtype, '[]')):
+        for position, phrase in enumerate(json.loads(package.get(wtype, '[]')), 1):
             norm = normalized(phrase)
+            # Derive tags on read, including for unexpired KV packages from older hosts.
+            tags = {}
+            if (cc, base) == ('UK', '裤子'):
+                heads = set(norm.split()) & {'leggings', 'trousers', 'tights', 'joggers'}
+                tags['xiyou_subcategory'] = next(iter(heads)) if len(heads) == 1 else 'general'
+                tags['xiyou_position'] = position
             rows.append({
+                **tags,
                 'id': _stable_id(norm or phrase),
                 'phrase': phrase,
                 'norm': norm,

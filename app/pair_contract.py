@@ -36,8 +36,8 @@ def errors(title, bullets, assigned):
         if tags.get('holiday') in ('christmas', 'halloween') and not all(
                 holiday_present(s, tags) for s in (title, text)):
             result.append('错误：节日款标题和亮点均须包含对应节日词')
-        from .uk_facts import REVISION
-        if assigned.get('writer_rule_version') == REVISION:
+        from .uk_facts import REVISIONS
+        if assigned.get('writer_rule_version') in REVISIONS:
             from .uk_audit import audit
             result.extend(audit(title, text, facts))
     human = assigned.get('human_review') or {}

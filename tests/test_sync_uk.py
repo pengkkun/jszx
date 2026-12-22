@@ -89,7 +89,7 @@ def test_sync_fetch_reopen_and_use_in_title(drives, monkeypatch, capsys):
     sourced = [r for r in slots['tails'] if r.get('xiyou_system')]
     result = engine.compose_title(sourced, tags)
     assert result['ok'] and {result['t1'], result['t2']} == set(terms[:2])
-    assert fetch.call_count == 4
+    assert fetch.call_count == len(seeds_for('UK裤子'))
 
 
 def test_sync_no_credits_no_partial_rows(drives, monkeypatch, capsys):

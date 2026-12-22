@@ -1,6 +1,6 @@
 """Joint local ranking for UK bottoms. No model, network, or free-text writer."""
-from collections import defaultdict
-from itertools import combinations
+from collections import Counter, defaultdict
+from itertools import combinations, product as cartesian
 import re
 from functools import lru_cache
 
@@ -8,7 +8,7 @@ from . import pair_contract
 from .keywords import normalized
 from .llm import AIError
 from .uk_facts import REVISION, HERO, HOLIDAYS, LEXICON, compatible, facts_for, nouns
-from .uk_grammar import endings, render, title_parts, display_title
+from .uk_grammar import endings, group_forms, title_parts, display_title
 from .short_pair_v150 import keyword_cluster_conflict
 
 STRATEGIES = {'A': '双长尾原词', 'B': '属性增强', 'C': '双核心组合', 'D': '款式或用途优先'}
@@ -24,14 +24,28 @@ def _index(rows, facts, parts):
     for key in facts['features']:
         allowed.update(v.lower().replace('-', ' ') for v in LEXICON[key])
     pool = defaultdict(set)
+    signals = defaultdict(int)
     for row in rows:
         raw = str(row.get('phrase') or '').strip().casefold()
         if not re.fullmatch(r'[a-z -]+', raw):
             continue
         term = ' '.join(raw.replace('-', ' ').split()).removesuffix(' uk')
         if term in allowed:
+            subtype = row.get('xiyou_subcategory')
+            if subtype and subtype not in ('general', facts['category']):
+                continue
             pool[term].update(row.get('sources') or ['上传词库'])
-    return dict(pool)
+            # KV order follows ABA sorting within each role. It is not search volume.
+            position = row.get('xiyou_position')
+            if not isinstance(position, int):
+                position = 0
+            try:
+                volume = float(row.get('volume') or 0)
+            except (ValueError, TypeError):
+                volume = 0
+            interest = 2 if volume >= 1000 or 0 < position <= 10 else int(volume > 0 or 0 < position <= 30)
+            signals[term] = max(signals[term], interest)
+    return dict(pool), signals
 
 
 def _anchor(text, pool):
@@ -46,7 +60,48 @@ def _anchor(text, pool):
     return max(matches, key=lambda k: (len(k.split()), 'xiyou_system' in pool[k]), default='')
 
 
-def _title_beam(parts, facts, pool, reserved):
+def _intent(text):
+    # Ignore generic contexts, punctuation, modifier order and warm/thermal synonyms.
+    words = set(normalized(text).split())
+    if words & {'warm','winter','thermal','cold'}:
+        words.difference_update({'warm','winter','thermal','cold'})
+        words.add('thermal')
+    return frozenset(words - {'for','women','a','an','with','everyday','wear','weather','layering'})
+
+
+def _history(reserved):
+    starts, ends, intents = Counter(), Counter(), Counter()
+    for title in reserved:
+        start, split, end = normalized(title).partition(' for women ')
+        if split:
+            starts[start] += 1
+            ends[end] += 1
+        intents[_intent(title)] += 1
+    return starts, ends, intents
+
+
+def _market_value(anchor, pool, signals):
+    if not anchor:
+        return 0
+    return (4 + min(3, len(anchor.split())-1)
+            + 2 * ('xiyou_system' in pool[anchor]) + signals[anchor])
+
+
+def _selling_points(keys, left, facts):
+    available = set(facts['features'])
+    priorities = available & (HERO | {'high_waist', 'plus_size', 'thick', 'pockets'})
+    score = 20
+    for k in priorities - keys:
+        if k == 'thick' and 'thermal' in keys:
+            continue
+        score -= 8 if k in {'plus_size','yoga','faux_sheer','fleece','plush'} else 5
+    if priorities and not priorities & left:
+        score -= 3
+    return max(0, score)
+
+
+def _title_beam(parts, facts, pool, signals, reserved):
+    starts, ends, intents = _history(reserved)
     best = defaultdict(dict)
     heroes = HERO.intersection(facts['features'])
     emphasis = heroes - {'fleece','plush','knit'}
@@ -74,23 +129,47 @@ def _title_beam(parts, facts, pool, reserved):
                 strategy = 'B'
             else:
                 strategy = 'C'
-            search = sum((4 + min(3, len(s.split())-1) + 2*('xiyou_system' in pool[s]))
+            search = sum(_market_value(s, pool, signals)
                          for s in sources if s)
-            distinct = min(15, 5*bool(keys & heroes) + 5*bool(keys & emphasis)
-                           + 3*bool(keys & {'fleece','plush','knit'}) + 2*bool(left & heroes))
-            natural = 10 - 3*(head == other) - 2*(len(keys) > 4) - int(' for ' in b)
-            if 'yoga' in keys and 'high_waist' in facts['features'] and 'high_waist' not in keys:
-                distinct -= 3
-            if keys & {'plain','pull_on','smooth','tapered'}:
+            distinct = _selling_points(keys, left, facts)
+            natural = 15 - 3*(head == other) - int(' for ' in b)
+            if keys & {'plain','pull_on','smooth','tapered','wide_band'}:
                 natural -= 2
+            if ' with ' in b:
+                natural += 1
+            if 'thick' in left and len(left) > 1:
+                natural -= 2
+            if 'footless' in left and left & {'ankle','full'}:
+                natural -= 3
+            if 'fleece' in keys and 'thermal' in keys and 'Winter' in title:
+                natural -= 2
+            if 'yoga' in keys and other != 'yoga pants':
+                natural -= 3
+            reuse = starts[normalized(a).removesuffix(' for women')] * 5 + ends[normalized(b)] * 4
+            novelty = max(0, 8 - reuse - 6 * intents[_intent(title)])
             length = 3 if 67 <= len(title) <= 73 else 2
-            score = dict(search=search, distinctive=distinct, natural=natural, length=length)
+            score = dict(search=search, distinctive=distinct, natural=min(natural, 15),
+                         novelty=novelty, length=length)
             rank = (sum(score.values()), exact, -abs(len(title)-70), title)
-            old = best[strategy].get(keys)
+            slot = (keys, tuple(w for w in ('Layering','Everyday','Winter') if w in title))
+            old = best[strategy].get(slot)
             if not old or rank > old[0]:
-                best[strategy][keys] = (rank, title, keys, sources, score, strategy)
+                best[strategy][slot] = (rank, title, keys, sources, score, strategy)
+    # Reserve four compatible attributes before pruning the title candidates.
+    # Otherwise richly modified titles can occupy every slot and starve the highlight.
+    feasible = {}
     for strategy in STRATEGIES:
-        yield from sorted(best[strategy].values(), reverse=True)[:16]
+        count = 0
+        for candidate in sorted(best[strategy].values(), reverse=True):
+            keys = candidate[2]
+            if keys not in feasible:
+                free = set(facts['features']) - keys - HOLIDAYS - {'thermal','yoga'}
+                feasible[keys] = any(compatible(keys.union(extra)) for extra in combinations(free, 4))
+            if feasible[keys]:
+                yield candidate
+                count += 1
+                if count == 16:
+                    break
 
 
 @lru_cache(maxsize=2048)
@@ -98,41 +177,57 @@ def _same_intent(a, b):
     return keyword_cluster_conflict(a, b)
 
 
-def _pairs(facts, pool, title_keys, keywords, combos, highlights):
-    remaining = sorted(set(facts['features']) - title_keys - HOLIDAYS - {'thermal','yoga'})
-    holiday = HOLIDAYS.intersection(title_keys)
-    options = []
+@lru_cache(maxsize=8192)
+def _forms(keyword, pair):
+    return tuple(group_forms(keyword, *pair))
+
+
+def _options(facts, pool, keywords, combos):
+    used = Counter(term for pair in combos for term in pair)
     for (a,x),(b,y) in combinations(endings(facts).items(), 2):
-        claims = {x,y} - {None}
-        if (claims & title_keys) - holiday or not holiday <= claims or (x and x == y):
+        if (x and x == y) or _same_intent(a,b):
             continue
-        if _same_intent(a,b) or any(_same_intent(k, used) for k in (a,b) for used in keywords):
+        if any(_same_intent(k, old) for k in (a,b) for old in keywords):
             continue
         if 'Everyday' in a and 'Everyday' in b:
             continue
-        if frozenset((normalized(a), normalized(b))) in combos:
+        pair = frozenset((normalized(a), normalized(b)))
+        if pair in combos:
             continue
-        score = sum(1 for kw in (a,b) if normalized(kw) in pool)
-        novelty = 5 - sum(any(normalized(kw) in old for old in combos) for kw in (a,b))
-        options.append((a,b,claims,score,novelty))
+        yield a, b, {x,y} - {None}, len(pair & pool.keys()), sum(used[k] for k in pair)
+
+
+def _pairs(facts, pool, title, title_keys, options, highlights):
+    remaining = sorted(set(facts['features']) - title_keys - HOLIDAYS - {'thermal','yoga'})
+    holiday = HOLIDAYS.intersection(title_keys)
+    forbidden = [w for w in ('Layering','Everyday','Winter') if w in title]
+    available = [(a,b,claims,hits,used) for a,b,claims,hits,used in options
+                 if not (claims & title_keys) - holiday and holiday <= claims
+                 and not any(w in a or w in b for w in forbidden)]
     for four in combinations(remaining, 4):
         if not compatible(title_keys.union(four)):
             continue
-        attrs = [LEXICON[k][1] for k in four]
-        attr_hits = sum(any(w.lower().replace('-', ' ') in pool for w in LEXICON[k]) for k in four)
-        for a,b,claims,search,novelty in options:
+        attr_hit = any(normalized(w) in pool for k in four for w in LEXICON[k])
+        for a,b,claims,hits,used in available:
             if claims.intersection(four) or not compatible(title_keys.union(four,claims)):
                 continue
-            size = sum(map(len,attrs))+len(a)+len(b)+2*len(' and  on ')+len(', ')
-            if not 110 <= size <= 125:
-                continue
-            groups = [{'attributes':attrs[:2], 'keyword':a}, {'attributes':attrs[2:], 'keyword':b}]
-            text = ', '.join(map(render,groups))
-            if normalized(text) in highlights:
-                continue
-            coverage = min(10, 4 + len(title_keys) + len(claims-holiday) + min(2,attr_hits))
-            yield text, groups, dict(search=search, coverage=coverage, novelty=novelty,
-                                    length=2 if size <= 120 else 0)
+            for x,y in ((four[:2],four[2:]), (four[::2],four[1::2]), (four[2:],four[:2])):
+                for left, right in cartesian(_forms(a,x), _forms(b,y)):
+                    size = len(left) + len(right) + 2
+                    if not 110 <= size <= 125:
+                        continue
+                    text = left.capitalize() + ', ' + right
+                    if holiday:
+                        text = text.replace('christmas', 'Christmas').replace('halloween', 'Halloween')
+                    if text.count(' a ') > 3 or (highlights and normalized(text) in highlights):
+                        continue
+                    # Prefer varied phrasing over two identical conjunctions.
+                    penalty = int((' and ' in left) == (' and ' in right))
+                    penalty += 2 * (' featuring ' in left and ' featuring ' in right)
+                    penalty += int('plain' in four) + int('pull_on' in four)
+                    extra = dict(search=hits + int(attr_hit), natural=-penalty,
+                                 novelty=max(0, 2-used), length=2 if size <= 120 else 0)
+                    yield text, (a,x,b,y), extra, abs(len(left)-len(right))
 
 
 def _note(text, anchor, pool):
@@ -144,26 +239,32 @@ def _note(text, anchor, pool):
 def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     facts = facts_for(product, obs)
     parts = [list(title_parts(facts, first)) for first in (True,False)]
-    pool = _index(rows, facts, parts)
+    pool, signals = _index(rows, facts, parts)
     titles, keywords, combos = reserved
-    finalists = []
+    winner = None
     count = 0
-    for _, title, keys, sources, base, strategy in _title_beam(parts, facts, pool, titles):
+    options = list(_options(facts, pool, keywords, combos))
+    beam = sorted(_title_beam(parts, facts, pool, signals, titles), reverse=True)
+    confidence = 25 if obs['confidence']=='high' else 20
+    for priority, title, keys, sources, base, strategy in beam:
+        # No remaining highlight can add more than 3 search + 2 novelty + 2 length.
+        if winner and priority[0] + confidence + 7 < winner[0][0]:
+            break
         best = None
-        for text, groups, extra in _pairs(facts, pool, keys, keywords, combos, highlights):
-            if any(word in text and word in title for word in ('Layering','Everyday','Winter')):
-                continue
+        for text, slots, extra, imbalance in _pairs(facts, pool, title, keys, options, highlights):
             count += 1
-            breakdown = dict(base, facts=35 if obs['confidence']=='high' else 28)
+            breakdown = dict(base, facts=confidence)
             for k,v in extra.items():
-                breakdown[k] = breakdown.get(k,0)+v
-            rank = (sum(breakdown.values()), -abs(len(text)-115),
-                    -abs(len(render(groups[0]))-len(render(groups[1]))), title, text)
+                breakdown[k] += v
+            rank = (sum(breakdown.values()), -abs(len(text)-115), -imbalance, title, text)
             if not best or rank > best[0]:
-                best = rank, breakdown, groups, strategy, sources
-        if best:
-            finalists.append(best)
-    for rank, breakdown, groups, strategy, sources in sorted(finalists, key=lambda x:x[0], reverse=True):
+                best = rank, breakdown, slots, strategy, sources
+        if not best or (winner and best[0] <= winner[0]):
+            continue
+        rank, breakdown, slots, strategy, sources = best
+        a,x,b,y = slots
+        groups = [dict(attributes=[LEXICON[k][1] for k in pair], keyword=keyword)
+                  for keyword, pair in ((a,x),(b,y))]
         title, text = rank[-2:]
         title = display_title(title)
         tails = title.split(', ')
@@ -179,5 +280,10 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
                         candidate_count=len(pool), bank_count=len(rows), pair_count=count,
                         needs_human_review=False, **meta)
         if not pair_contract.errors(title,[text],assigned):
-            return dict(result=dict(title=title,highlight=text,issues=[],mechanical_pass=True),assigned=assigned)
+            winner = rank, assigned
+    if winner:
+        rank, assigned = winner
+        assigned['pair_count'] = count
+        return dict(result=dict(title=display_title(rank[-2]), highlight=rank[-1], issues=[],
+                                mechanical_pass=True), assigned=assigned)
     raise AIError(f'需人工复核，{len(pool)} 个匹配词、{len(facts["features"])} 个属性未找到同时通过事实、长度和去重检查的组合')

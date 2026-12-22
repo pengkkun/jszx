@@ -118,3 +118,83 @@ def test_unusable_response_no_retry_no_overwrite(tmp_path,monkeypatch):
     db.save_draft('A','approved',[],{},[],approved=True)
     assert worker._process_short_pair('A',db.products(),PRODUCT,BANK)[0]=='完成'
     assert db.draft('A')['title']=='approved' and len(calls)==1
+
+
+def test_review_reparses_templates_and_legacy_without_trusting_slots():
+    from app.uk_audit import keyword_combo
+    from app.keywords import normalized
+    from app.uk_grammar import group_forms, parse_group
+    rep = run(BANK)
+    a, result = rep['assigned'], rep['result']
+    text = result['highlight']
+    assert ' on ' not in text and ' with ' in text
+    caps = dict(facts=25, search=25, distinctive=20, natural=15, novelty=10, length=5)
+    assert a['score_breakdown'].keys() == caps.keys()
+    assert all(0 <= value <= caps[key] for key, value in a['score_breakdown'].items())
+    terms = [g['keyword'] for g in a['selected_composition']['cycle_groups']]
+    assert keyword_combo(text) == frozenset(map(normalized, terms))
+    for form in group_forms('Leggings for Layering', 'skinny', 'pull_on'):
+        kw, attrs = parse_group(form)
+        assert kw == 'leggings for layering' and set(attrs) == {'skinny','pull_on'}
+    old = dict(a, writer_rule_version='v150_uk_joint_1')
+    title = 'Fleece-Lined Leggings for Women, High-Waisted Full-Length Yoga Pants'
+    highlight = ('Footless Design and Decorative Patch on Everyday Leggings, '
+                 'Pull-On Style and Smooth Outer Finish on Winter Leggings')
+    assert not pair_contract.errors(title, [highlight], old)
+    assert pair_contract.errors(title, [highlight.replace('Decorative Patch','Waterproof Lining')], old)
+    assert keyword_combo(highlight) == {'everyday leggings','winter leggings'}
+
+
+def test_confirmed_size_range_only_and_conflicting_weight_or_footwear():
+    from app.uk_facts import family_sizes
+    members = [dict(sku='A'), dict(sku='B',attributes={'size':'XXL'}),
+               dict(sku='C',attributes={'size_name':'3XL'})]
+    p = dict(PRODUCT, name='女士大码高腰加绒裤', family_sizes=family_sizes(members,'A'))
+    assert p['family_sizes'] == ['XXL','3XL']
+    a = compose(p, BANK, TAGS, {}, (set(),set(),set()), set())
+    assert 'Plus Size' in a['result']['title']
+    for sizes in (['M','XXL'], ['3XL',''], [], ['XL']):
+        f = facts_for(dict(p, family_sizes=sizes), TAGS)
+        assert 'plus_size' not in f['features'] and f['review_notes']
+    assert 'plus_size' not in facts_for(dict(p,name='非大码女士加绒裤'), TAGS)['features']
+    with pytest.raises(AIError, match='克重'):
+        facts_for(dict(p,name='加绒裤200G'), dict(TAGS,evidence='300 grams'))
+    with pytest.raises(AIError, match='包脚'):
+        facts_for(dict(p,name='加绒连裤袜'), TAGS)
+
+
+def test_batch_reservations_and_market_signals():
+    from app.uk_pair import _index, _history, _intent, _market_value
+    from app.keywords import normalized
+    from app.uk_audit import keyword_combo
+    first = run(BANK)['result']
+    title = normalized(first['title'])
+    before = keyword_combo(first['highlight'])
+    second = compose(PRODUCT, BANK, TAGS, {}, ({title}, set(), {before}),
+                     {normalized(first['highlight'])})['result']
+    assert first['title'].split(', ')[0] != second['title'].split(', ')[0]
+    assert keyword_combo(second['highlight']) != before
+    starts, ends, intents = _history({title})
+    assert starts and ends and intents[_intent(first['title'])] == 1
+    assert _intent('Winter Leggings for Women, High-Waisted Bottoms') == _intent(
+        'High Waisted Leggings for Women, Thermal Bottoms for Everyday Wear')
+    pool, signals = _index([dict(phrase='leggings', volume=1200),
+                            dict(phrase='leggings', volume=1),
+                            dict(phrase='tights', xiyou_subcategory='tights'),
+                            dict(phrase='bottoms')], facts_for(PRODUCT,TAGS), [])
+    assert 'tights' not in pool
+    assert _market_value('leggings',pool,signals) > _market_value('bottoms',pool,signals)
+
+
+def test_sparse_and_footed_products_keep_enough_attributes():
+    product = dict(PRODUCT,name='女士秋冬加绒加厚高腰打底裤')
+    tags = parse_observation(dict(category='leggings', pattern='plain', material='fleece',
+                                  confidence='medium', visible=['footless','pull_on','thick']))
+    r = compose(product, BANK, tags, {}, (set(),set(),set()), set())['result']
+    assert 'Fleece' in r['title']
+    tags = parse_observation(dict(category='tights', fit='skinny', length='footed', pattern='plain',
+                                  confidence='medium', visible=['wide_band','pull_on','smooth','faux_sheer']))
+    r = compose(dict(PRODUCT,name='假透肉打底袜200G中厚款'), [{'phrase':'tights'}],
+                tags, {}, (set(),set(),set()), set())['result']
+    assert 'Faux-Sheer' in r['title'] or 'Sheer Look' in r['title']
+    assert 'Thermal' not in r['title'] and 'Leggings' not in r['title']

@@ -1,6 +1,6 @@
 """Reparse the final text against the evidence on generation, edit and export."""
-from .uk_facts import LEXICON, HOLIDAYS, compatible
-from .uk_grammar import title_parts, endings
+from .uk_facts import HOLIDAYS, compatible
+from .uk_grammar import title_parts, endings, parse_group
 from .title_word_cap import word_cap_issues
 from .policy_v080 import violating_brands
 from .short_pair_v150 import keyword_cluster_conflict
@@ -24,18 +24,16 @@ def audit(title, highlight, facts):
         seen.update(current)
     if not compatible(seen):
         return ['错误：标题属性冲突']
-    attributes = {LEXICON[k][1].lower(): k for k in facts['features'] if k in LEXICON}
     allowed = {k.lower(): v for k, v in endings(facts).items()}
     used = set()
     keywords = set()
     for group in highlight.lower().split(', '):
-        desc, _, kw = group.rpartition(' on ')
-        attrs = desc.split(' and ')
+        kw, attrs = parse_group(group)
         if (kw not in allowed or any(keyword_cluster_conflict(kw,k) for k in keywords) or len(attrs) != 2 or
-                any(x not in attributes for x in attrs)):
+                any(x not in facts['features'] for x in attrs)):
             return ['错误：亮点每组须为两个有依据的属性和一个匹配的关键词']
         keywords.add(kw)
-        for key in [attributes[a] for a in attrs] + [allowed[kw]]:
+        for key in attrs + [allowed[kw]]:
             if not key:
                 continue
             if key in used or (key in seen and key not in HOLIDAYS):
@@ -50,4 +48,4 @@ def audit(title, highlight, facts):
 
 def keyword_combo(highlight):
     from .keywords import normalized
-    return frozenset(normalized(g.lower().rpartition(' on ')[2]) for g in highlight.split(', '))
+    return frozenset(normalized(parse_group(g)[0]) for g in highlight.split(', '))

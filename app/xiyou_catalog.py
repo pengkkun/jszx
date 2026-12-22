@@ -6,7 +6,8 @@ from . import xiyou_keywords as xk
 # One page per seed. No user-provided search strings cross the LAN boundary.
 SEEDS = {
     'UK': {
-        '裤子': ('leggings for women uk', 'thermal leggings women', 'trousers for women', 'joggers women'),
+        '裤子': ('leggings for women uk', 'thermal leggings women', 'trousers for women', 'joggers women',
+               'fleece lined tights for women'),
         '上衣': ('tops for women', 'womens sweatshirts', 'women blouses'),
         '外套': ('coats for women', 'womens jackets'),
         '鞋子': ('shoes for women', 'womens trainers', 'boots for women'),

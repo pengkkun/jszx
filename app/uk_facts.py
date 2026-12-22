@@ -3,12 +3,14 @@ import re
 from .llm import AIError
 from .short_pair_v150 import claim_evidence
 
-REVISION = 'v150_uk_joint_1'
+REVISION = 'v150_uk_joint_2'
+REVISIONS = {'v150_uk_joint_1', REVISION}
 CATEGORIES = {'UK女士保暖裤', 'UK女士紧身裤', 'UK女士连裤袜', 'UK女士保暖长裤'}
 
 # One semantic key per attribute. Variants under a key cannot occupy two slots.
 # Values are a title modifier and a noun phrase for the highlight.
 LEXICON = {
+    'plus_size': ('Plus Size', 'Plus-Size Fit'),
     'fleece': ('Fleece Lined', 'Fleece Lining'),
     'plush': ('Plush Lined', 'Plush Interior'),
     'knit': ('Knitted', 'Knitted Texture'),
@@ -68,6 +70,33 @@ def compatible(keys):
     return all(len(keys.intersection(group)) <= 1 for group in GROUPS)
 
 
+def family_sizes(members, parent):
+    """Keep missing sizes explicit. SKU codes and old listing titles are not evidence."""
+    children = [m for m in members if m.get('sku') != parent]
+    return [str(a.get('size') or a.get('size_name') or '').strip()
+            for a in (m.get('attributes') or {} for m in children or members)]
+
+
+def _check_specs(product, obs, name, evidence):
+    notes = []
+    sizes = product.get('family_sizes') or family_sizes([product], product.get('sku'))
+    if re.search(r'大码|\bplus[ -]size\b', name, re.I) and not re.search(
+            r'(?:非|无|不是|没有|not |no |non-)(?:大码|plus[ -]size)', name, re.I):
+        if sizes and all(re.fullmatch(r'plus[ -]size|大码|X{2,6}L|[2-6]XL|[1-6]X', s, re.I) for s in sizes):
+            evidence['plus_size'] = '大码品名及全组尺码'
+        else:
+            notes.append('品名含大码，缺少全组大码尺码依据，未使用 Plus Size')
+    # Compare explicit garment weights only. Never turn an image number into a claim.
+    def grams(text):
+        return set(re.findall(r'(?<![\d.])(\d{2,4})\s*(?:grams?|g(?![a-z])|克)', text, re.I))
+    stated, shown = grams(name), grams(str(obs.get('evidence') or ''))
+    if len(stated | shown) > 1:
+        raise AIError('商品资料或图片中存在多个克重，请核对商品规格')
+    if stated or shown:
+        notes.append('需核实克重，未将克重写入文案')
+    return notes
+
+
 def facts_for(product, obs):
     """Visual evidence wins. Names may supply explicit details, never a default sport or size."""
     if obs.get('confidence') not in ('high','medium') or obs.get('category') not in ('leggings','trousers','joggers','tights'):
@@ -81,6 +110,8 @@ def facts_for(product, obs):
         if value in LEXICON:
             evidence[value] = '图片 · ' + field
     evidence.update({k:'图片 · visible' for k in obs.get('visible', []) if k in LEXICON})
+    evidence.pop('plus_size', None)
+    notes = _check_specs(product, obs, name, evidence)
     absent = set(obs.get('absent', []))
     for key, regex in {
         'fleece': r'抓绒|加绒|内绒|复合北极绒|fleece[ -]lined',
@@ -119,16 +150,21 @@ def facts_for(product, obs):
         raise AIError('图片为格纹，品名指向其他图案，请核对商品与图片')
     if 'footless' in evidence and ('footed' in evidence or 'stirrup' in evidence):
         raise AIError('图片中的裤脚结构冲突，请人工核实')
-    if obs.get('category') == 'leggings' and 'footed' in evidence:
-        raise AIError('识别为打底裤但图片标签为包脚，请核实裤装类型')
+    open_foot = re.search('不包脚|不连脚|无脚|露脚|踩脚', name)
+    closed_foot = re.search('连脚|包脚', name) and not open_foot
+    if obs['category'] in ('leggings','trousers','joggers') and (
+            'footed' in evidence or closed_foot or ('连裤袜' in name and not open_foot)):
+        raise AIError('识别裤型与包脚结构不符，请核实裤装类型')
+    if (closed_foot and {'footless', 'stirrup'} & evidence.keys()) or (open_foot and 'footed' in evidence):
+        raise AIError('图片与品名的包脚结构冲突，请核实裤装类型')
     # A small badge is not proof of a brand. Pockets require both signals.
     claims = claim_evidence({'name': name, 'attributes': product.get('attributes') or {}})
     if '口袋' not in claims:
         evidence.pop('pockets', None)
     if '阔腿' not in claims:
         evidence.pop('wide',None)
-    return {'category': obs['category'], 'features': evidence, 'claims': claims,
-            'absent': sorted(absent), 'observation': obs.get('evidence','')}
+    return {'category': obs['category'], 'features': evidence, 'claims': claims, 'revision': REVISION,
+            'review_notes': notes, 'absent': sorted(absent), 'observation': obs.get('evidence','')}
 
 
 def nouns(facts):
@@ -139,6 +175,8 @@ def nouns(facts):
         allowed.add('bottoms')
     if primary in ('leggings','trousers') and 'yoga' in keys:
         allowed.add('yoga pants')
-    if primary == 'leggings' and 'faux_sheer' in keys and 'footless' in keys:
+    # Only reparse the mixed noun form for previously saved drafts.
+    if (not facts.get('revision') and primary == 'leggings'
+            and 'faux_sheer' in keys and 'footless' in keys):
         allowed.add('tights')
     return allowed

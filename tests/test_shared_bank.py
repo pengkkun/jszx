@@ -265,3 +265,14 @@ def test_expired_refresh_network_failure_stays_empty_and_next_retry_recovers(hos
     fetch.return_value=package('winter coats for women')
     client.refresh('UK外套')
     assert client.words('UK外套')==['winter coats for women']
+
+
+def test_tights_and_leggings_share_one_package_with_distinct_tags(host):
+    assert any('tights' in seed for seed in seeds_for('UK裤子'))
+    assert bucket('fleece lined tights for women', 'UK', '裤子') == 'longtail'
+    xs.save_buckets(host._store, 'UK裤子', {'keyword':['thermal tights','thermal leggings']})
+    personal = [dict(phrase='thermal tights', sources=['mine'])]
+    rows, key, count, _ = supplement(personal, host, 'UK女士连裤袜', 'en_GB')
+    assert key == 'UK裤子' and count == 2
+    assert [(r['xiyou_subcategory'],r['xiyou_position']) for r in rows] == [('tights',1), ('leggings',2)]
+    assert rows[0]['sources'] == ['mine','xiyou_system']

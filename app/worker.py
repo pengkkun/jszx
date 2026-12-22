@@ -201,6 +201,7 @@ class GenerateWorker(QThread):
                 if cat in CATEGORIES:
                     from .uk_vision import observe
                     from .uk_pair import compose
+                    from .uk_facts import family_sizes
                     from .keywords import normalized
                     obs, meta = observe(self.config, group, members, self.store)
                     status = '复用识图缓存' if meta['cache_hit'] else '完成识图'
@@ -209,7 +210,8 @@ class GenerateWorker(QThread):
                         highlights = {normalized(d['bullets'][0]) for d in self.store.drafts()
                                       if d['sku'] != sku and d.get('bullets') and
                                       d['assigned'].get('selected_keyword_category') == cat}
-                        rep = compose(group, scoped_bank, obs, meta, self._allocations(cat, sku),
+                        context = dict(group, family_sizes=family_sizes(members, sku))
+                        rep = compose(context, scoped_bank, obs, meta, self._allocations(cat, sku),
                                       highlights, self.backend)
                         return self._save_pair(sku, members, rep)
                 self.log.emit(f'{sku}：v150 一张主图，{len(scoped_bank)} 条候选词，本地组装')
@@ -272,8 +274,8 @@ class GenerateWorker(QThread):
                 continue
             titles.add(normalized(draft['title']))
             if data.get('highlight_edited'):
-                from .uk_facts import REVISION
-                if data.get('writer_rule_version') == REVISION and draft.get('bullets'):
+                from .uk_facts import REVISIONS
+                if data.get('writer_rule_version') in REVISIONS and draft.get('bullets'):
                     from .uk_audit import keyword_combo
                     combos.add(keyword_combo(draft['bullets'][0]))
                 continue  # The original keyword groups no longer describe the edited text.

@@ -1546,9 +1546,10 @@ class MainWindow(QMainWindow):
                 texts.append(f"{status} · {assign.get('image_sku')} · {assign.get('image_count')} 张图")
                 texts.append(f"词库 {assign['bank_count']} 行，匹配 {assign['candidate_count']} 词，比较 {assign['pair_count']} 组")
                 texts.append(f"本地策略 {assign['strategy']} · {assign['score']} / 100")
-                labels = dict(facts='事实', search='搜索匹配', distinctive='特色', natural='词序',
+                labels = dict(facts='事实', search='搜索匹配', distinctive='核心卖点', natural='自然度',
                               coverage='覆盖', novelty='差异', length='长度')
                 texts.append(' / '.join(f'{labels.get(k,k)} {v}' for k,v in assign['score_breakdown'].items()))
+                texts.extend(assign['fact_evidence'].get('review_notes', []))
                 for k,v in assign['fact_evidence']['features'].items():
                     texts.append(f'{k} · {v}')
             else:
@@ -1877,12 +1878,12 @@ class MainWindow(QMainWindow):
                        (o.get('assigned') or {}).get('selected_keyword_category') == assigned.get('selected_keyword_category')
                        for o in others if o['approved'] or not o['issues']):
                     issues.append('错误：标题与同类目其他父体重复')
-                from .uk_facts import REVISION
-                if assigned.get('writer_rule_version') == REVISION and highlight:
+                from .uk_facts import REVISIONS
+                if assigned.get('writer_rule_version') in REVISIONS and highlight:
                     from .uk_audit import keyword_combo
                     if any(keyword_combo(highlight) == keyword_combo(o['bullets'][0])
                            for o in others if (o['approved'] or not o['issues']) and o.get('bullets')
-                           and o['assigned'].get('writer_rule_version') == REVISION
+                           and o['assigned'].get('writer_rule_version') in REVISIONS
                            and o['assigned'].get('selected_keyword_category') == assigned.get('selected_keyword_category')):
                         issues.append('错误：亮点关键词组合与同类目其他父体重复')
             self.store.save_draft(sku,title,bullets,assigned,issues,approved=False)
