@@ -1257,10 +1257,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(mode_box)
         layout.addWidget(QLabel('AI 后端：'))
         backend_box=QComboBox()
-        backend_box.addItem('DeepSeek 兼容直连（单次出稿，成本低）','deepseek')
+        backend_box.addItem('DeepSeek 兼容直连（英国女士裤装短标题仅调用识图）','deepseek')
         backend_box.addItem('Kimi 托管智能体（云端会话，保留可选）','kimi')
         layout.addWidget(backend_box)
-        note=QLabel('v150 适用于英国女士裤装，发送 1 张主图识别标签并在本机组装。Kimi 使用 v142。')
+        note=QLabel('英国女士裤装短标题选 DeepSeek 时，同一 SKU 最多发送 3 张图及品名、类目。词库、标题和亮点在本机处理，识图结果可复用。Kimi 使用 v142。')
         note.setWordWrap(True);note.setObjectName('muted');layout.addWidget(note)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         layout.addWidget(buttons)
@@ -1541,7 +1541,18 @@ class MainWindow(QMainWindow):
                 if isinstance(n,dict):texts.append('来源：'+str(n.get('phrase',''))+'（'+str(n.get('operation',''))+'）'+'、'.join(n.get('sources') or []))
             for k,obs in (assign.get('vision_facts') or {}).items():
                 if isinstance(obs,dict):texts.append('识图 '+str(k)+'：'+str(obs.get('value',''))+' / '+str(obs.get('confidence','')))
-            texts.append(f'本地预筛候选 {assign.get("candidate_count",0)} 条 / 词库 {assign.get("bank_count",0)} 条；仅发送 1 张主图')
+            if assign.get('strategy') and 'pair_count' in assign:
+                status = '复用缓存' if assign.get('cache_hit') else '新识图'
+                texts.append(f"{status} · {assign.get('image_sku')} · {assign.get('image_count')} 张图")
+                texts.append(f"词库 {assign['bank_count']} 行，匹配 {assign['candidate_count']} 词，比较 {assign['pair_count']} 组")
+                texts.append(f"本地策略 {assign['strategy']} · {assign['score']} / 100")
+                labels = dict(facts='事实', search='搜索匹配', distinctive='特色', natural='词序',
+                              coverage='覆盖', novelty='差异', length='长度')
+                texts.append(' / '.join(f'{labels.get(k,k)} {v}' for k,v in assign['score_breakdown'].items()))
+                for k,v in assign['fact_evidence']['features'].items():
+                    texts.append(f'{k} · {v}')
+            else:
+                texts.append(f'本地预筛候选 {assign.get("candidate_count",0)} 条 / 词库 {assign.get("bank_count",0)} 条；仅发送 1 张主图')
             texts += ['校验结果：'] + (self._fresh_draft_validation(d) or d['issues'] or ['请人工核对商品事实'])
             self.review_details.setPlainText('\n'.join(texts))
             return
@@ -1866,6 +1877,14 @@ class MainWindow(QMainWindow):
                        (o.get('assigned') or {}).get('selected_keyword_category') == assigned.get('selected_keyword_category')
                        for o in others if o['approved'] or not o['issues']):
                     issues.append('错误：标题与同类目其他父体重复')
+                from .uk_facts import REVISION
+                if assigned.get('writer_rule_version') == REVISION and highlight:
+                    from .uk_audit import keyword_combo
+                    if any(keyword_combo(highlight) == keyword_combo(o['bullets'][0])
+                           for o in others if (o['approved'] or not o['issues']) and o.get('bullets')
+                           and o['assigned'].get('writer_rule_version') == REVISION
+                           and o['assigned'].get('selected_keyword_category') == assigned.get('selected_keyword_category')):
+                        issues.append('错误：亮点关键词组合与同类目其他父体重复')
             self.store.save_draft(sku,title,bullets,assigned,issues,approved=False)
             self.refresh_reviews();self.show_draft_details(self.store.draft(sku));self.refresh_products()
             self.update_chars();self.set_status(f'{sku} 短标题亮点已保存，{len(issues)} 项待人工复核')

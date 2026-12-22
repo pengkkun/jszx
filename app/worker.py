@@ -189,15 +189,30 @@ class GenerateWorker(QThread):
     def _process_short_pair(self,sku,members,group,scoped_bank):
         """v150 tag-controlled local compose (or v142 legacy), into the review loop."""
         old=self.store.draft(sku)
-        if old and old.get('approved') and not self.force:
+        if old and old.get('approved'):
             return '完成','保留已确认的主体短标题亮点（变体共用）'
         self.store.set_item(self.task_id,sku,'运行中')
         cat = group.get('selected_keyword_category')
         use_v150 = SHORT_PAIR_ENGINE == 'v150' and self.backend != 'kimi'
         if use_v150:
             from .short_pair_v150 import run_tagged_pair, prepare_tags
-            self.log.emit(f'{sku}：v150 一张主图，{len(scoped_bank)} 条候选词，本地组装')
+            from .uk_facts import CATEGORIES
             try:
+                if cat in CATEGORIES:
+                    from .uk_vision import observe
+                    from .uk_pair import compose
+                    from .keywords import normalized
+                    obs, meta = observe(self.config, group, members, self.store)
+                    status = '复用识图缓存' if meta['cache_hit'] else '完成识图'
+                    self.log.emit(f"{sku} {status}，同款 {meta['image_count']} 张图，本地组合标题和亮点")
+                    with self._allocation_lock:
+                        highlights = {normalized(d['bullets'][0]) for d in self.store.drafts()
+                                      if d['sku'] != sku and d.get('bullets') and
+                                      d['assigned'].get('selected_keyword_category') == cat}
+                        rep = compose(group, scoped_bank, obs, meta, self._allocations(cat, sku),
+                                      highlights, self.backend)
+                        return self._save_pair(sku, members, rep)
+                self.log.emit(f'{sku}：v150 一张主图，{len(scoped_bank)} 条候选词，本地组装')
                 prepared = prepare_tags(self.config, group)
                 # Keep network calls concurrent. Allocate and persist together so no
                 # second parent can choose from a stale snapshot during this batch.
@@ -257,6 +272,10 @@ class GenerateWorker(QThread):
                 continue
             titles.add(normalized(draft['title']))
             if data.get('highlight_edited'):
+                from .uk_facts import REVISION
+                if data.get('writer_rule_version') == REVISION and draft.get('bullets'):
+                    from .uk_audit import keyword_combo
+                    combos.add(keyword_combo(draft['bullets'][0]))
                 continue  # The original keyword groups no longer describe the edited text.
             groups = (data.get('selected_composition') or {}).get('cycle_groups') or []
             terms = [g['keyword'] for g in groups if g.get('keyword')]

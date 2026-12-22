@@ -100,7 +100,7 @@ def _unique(urls):
         seen.add(loc);yield loc
 
 
-def prepare_images_for_vision(urls,*,target=3,max_candidates=CANDIDATE_LIMIT):
+def prepare_images_for_vision(urls,*,target=3,max_candidates=CANDIDATE_LIMIT,fresh=False):
     """Try alternate links from the *same SKU* until target valid images.
 
     Returns (successful image objects, actual original links, failures). At least
@@ -108,10 +108,15 @@ def prepare_images_for_vision(urls,*,target=3,max_candidates=CANDIDATE_LIMIT):
     No duplicate image is fabricated to reach three.
     """
     parts=[];used=[];failed=[]
+    seen_data=set()
     for locator in list(_unique(urls))[:max_candidates]:
         if len(parts)>=target:break
         try:
-            data=image_bytes(locator)
+            data = _compact_image(_raw_bytes(locator)) if fresh else image_bytes(locator)
+            if fresh:
+                if data in seen_data:
+                    continue
+                seen_data.add(data)
             parts.append({'type':'image_url','image_url':{'url':'data:image/jpeg;base64,'+
                           base64.b64encode(data).decode('ascii'),'detail':'low' if not parts else 'high'}})
             used.append(locator)

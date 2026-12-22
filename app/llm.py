@@ -109,7 +109,7 @@ def _is_official_deepseek(url):
 
 
 def chat(config, messages, model=None, max_tokens=1800, json_mode=False,
-         thinking_effort='low'):
+         thinking_effort='low', max_attempts=3):
     """OpenAI-compatible Chat Completions. Official DeepSeek thinking is explicitly disabled.
 
     No reasoning_effort is sent. Completion tokens are reserved for the actual
@@ -146,7 +146,7 @@ def chat(config, messages, model=None, max_tokens=1800, json_mode=False,
     headers = {'Authorization': 'Bearer '+config.api_key,
                'Content-Type': 'application/json'}
     errors = []
-    for attempt in range(3):
+    for attempt in range(max_attempts):
         start_clock=time.monotonic()
         try:
             with httpx.Client(timeout=httpx.Timeout(150 if official_deepseek else 90,
@@ -161,7 +161,7 @@ def chat(config, messages, model=None, max_tokens=1800, json_mode=False,
                                               for part in m.get('content',[])) for m in messages))
             if r.status_code in (429, 500, 502, 503, 504):
                 errors.append(f'HTTP {r.status_code}')
-                if attempt < 2:
+                if attempt + 1 < max_attempts:
                     time.sleep(1.5 * (attempt+1))
                     continue
             if r.status_code >= 400:
@@ -210,7 +210,7 @@ def chat(config, messages, model=None, max_tokens=1800, json_mode=False,
             if finish_reason == 'length' and json_mode:
                 # A JSON response can still be truncated. Retry with a larger output
                 # budget; never pass partial JSON to title-generation stages.
-                if official_deepseek and attempt < 2 and payload['max_tokens'] < 16384:
+                if official_deepseek and attempt + 1 < max_attempts and payload['max_tokens'] < 16384:
                     payload['max_tokens'] = min(16384, payload['max_tokens'] * 2)
                     errors.append('JSON输出被截断，已自动增大输出预算')
                     continue
@@ -221,7 +221,7 @@ def chat(config, messages, model=None, max_tokens=1800, json_mode=False,
                 raise AIError('模型返回的 content 不是文本；请确认使用 Chat Completions 接口')
             if not content.strip():
                 errors.append(f'第 {attempt+1} 次模型返回空内容 (finish_reason={finish_reason})')
-                if json_mode and attempt < 2:
+                if json_mode and attempt + 1 < max_attempts:
                     if official_deepseek:
                         payload['max_tokens'] = min(16384, payload['max_tokens'] * 2)
                     continue
@@ -231,13 +231,13 @@ def chat(config, messages, model=None, max_tokens=1800, json_mode=False,
                     extract_json(content)
                 except AIError as exc:
                     errors.append(str(exc))
-                    if attempt < 1:
+                    if attempt < 1 and attempt + 1 < max_attempts:
                         continue
                     raise AIError('结构化输出失败：'+errors[-1]) from exc
             return content
         except (httpx.TimeoutException, httpx.ConnectError) as exc:
             errors.append(type(exc).__name__ + ': ' + str(exc)[:150])
-            if attempt == 2:
+            if attempt + 1 == max_attempts:
                 break
     raise AIError('AI 请求失败：' + '; '.join(errors[-2:]))
 
