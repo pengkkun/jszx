@@ -1,12 +1,18 @@
 """Finite phrase grammar shared by the UK writer and the review parser."""
 from itertools import combinations
 from .uk_heads import DESIGNS, head_of, family
-from .uk_facts import LEXICON, HOLIDAYS, PATTERNS, compatible, nouns
+from .uk_facts import REVISION, LEXICON, HOLIDAYS, PATTERNS, compatible, nouns
 
 # Prefer English modifier order (shape, design, construction, purpose).
 ORDER = ('plus_size high_waist wide_band elastic_waist full ankle cropped footless footed stirrup '
          'skinny regular loose wide flared tapered pull_on thick plain smooth '
          'christmas halloween faux_sheer ribbed fleece plush knit thermal yoga').split()
+
+
+def has_title_connector(title):
+    # The grammar below checks what follows each preposition against real facts.
+    words = title.lower().split()
+    return 'for' in words or 'with' in words
 
 
 def title_parts(facts, first):
@@ -37,6 +43,8 @@ def title_parts(facts, first):
                     continue
                 if 'core_heads' in facts and 'footless' in selected and head in {'trousers','pants','yoga pants','joggers'}:
                     continue
+                if facts.get('revision') == REVISION and head == 'thermals' and 'footed' in selected:
+                    continue
                 if head == 'thermals' and 'thermal' in selected:
                     continue
                 if head == 'bottoms' and 'core_heads' not in facts and not selected & {'thermal','fleece','plush','knit'}:
@@ -59,6 +67,8 @@ def title_parts(facts, first):
                     for suffix in suffixes:
                         if phrase == 'Winter' and 'Winter' in suffix:
                             continue
+                        if first and facts.get('revision') == REVISION:
+                            yield f"Women's {phrase} {head.title()}", used, head
                         yield f'{phrase} {head.title()}{suffix}', used, head
 
 
@@ -149,10 +159,17 @@ BY_DESCRIPTION = {v: k for k, v in DESCRIPTIONS.items()}
 BY_MODIFIER = {v: k for k, v in MODIFIERS.items()}
 
 
-def group_forms(keyword, x, y):
+def group_forms(keyword, x, y=None):
     """Return a short menu of natural forms with the same two facts and search intent."""
     head, sep, context = keyword.lower().partition(' for ')
     suffix = sep + context
+    if y is None:
+        # The short form is unambiguous only for an unmodified garment head.
+        if head == head_of(head) or head in DESIGNS.values() or head == 'yoga pants':
+            yield f'{head} with {DESCRIPTIONS[x]}{suffix}'
+            if x in MODIFIERS and head not in DESIGNS.values():
+                yield f'{MODIFIERS[x]} {head}{suffix}'
+        return
     a, b = DESCRIPTIONS[x], DESCRIPTIONS[y]
     yield f'{head} with {a} and {b}{suffix}'
     yield f'{head} featuring {a} and {b}{suffix}'
@@ -173,6 +190,11 @@ def parse_group(text):
     a, join, b = details.partition(' and ')
     if join:
         keys = [BY_DESCRIPTION.get(a), BY_DESCRIPTION.get(b)]
+    elif not details:
+        modifier, _, head = head.partition(' ')
+        keys = [BY_MODIFIER.get(modifier)]
+    elif head == head_of(head) or head in DESIGNS.values() or head == 'yoga pants':
+        keys = [BY_DESCRIPTION.get(a)]
     else:
         modifier, _, head = head.partition(' ')
         keys = [BY_MODIFIER.get(modifier), BY_DESCRIPTION.get(a)]

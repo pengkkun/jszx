@@ -1534,8 +1534,8 @@ class MainWindow(QMainWindow):
             if assign.get('core_words'):
                 from .uk_heads import TITLE_SEPARATOR, head_of
                 heads = [head_of(part) for part in d['title'].split(TITLE_SEPARATOR) + hl.split(', ')]
-                if len(heads) == 4 and all(heads):
-                    texts.append(f'标题大词：{heads[0]} / {heads[1]}　亮点大词：{heads[2]} / {heads[3]}')
+                if len(heads) >= 3 and all(heads):
+                    texts.append(f'标题大词：{heads[0]} / {heads[1]}　亮点大词（{len(heads)-2} 组）：' + ' / '.join(heads[2:]))
             for i,t in enumerate(sel.get('tails') or [],1):
                 if t:texts.append(f'长尾{i}：{t}')
             for i,g in enumerate(sel.get('cycle_groups') or [],1):

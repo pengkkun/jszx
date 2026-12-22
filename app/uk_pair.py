@@ -1,6 +1,7 @@
 """Joint local ranking for UK bottoms. No model, network, or free-text writer."""
 from collections import Counter, defaultdict
-from itertools import combinations, product as cartesian
+from itertools import combinations
+from typing import NamedTuple
 import re
 from functools import lru_cache
 
@@ -8,9 +9,8 @@ from . import pair_contract
 from .keywords import normalized
 from .llm import AIError
 from .uk_facts import REVISION, HERO, HOLIDAYS, LEXICON, compatible, facts_for, nouns
-from .uk_heads import (TITLE_SEPARATOR, family, head_of, select_heads,
-                       thermal_overlap, validate_heads)
-from .uk_grammar import endings, group_forms, title_parts, display_title
+from .uk_heads import TITLE_SEPARATOR, family, head_of, select_heads, thermal_overlap, validate_heads
+from .uk_grammar import endings, group_forms, title_parts, display_title, has_title_connector
 from .short_pair_v150 import keyword_cluster_conflict
 
 STRATEGIES = {'A': '双长尾原词', 'B': '属性增强', 'C': '双核心组合', 'D': '款式或用途优先'}
@@ -22,8 +22,7 @@ def _index(rows, facts, parts):
     allowed = set(heads)
     for group in parts:
         for text, _, _ in group:
-            # Title one requires the audience suffix. Its unsuffixed core
-            # remains valid even though title two cannot reuse that noun.
+            # Accept the exact unsuffixed core even when the audience is explicit.
             allowed.add(text.lower())
             allowed.add(text.lower().removesuffix(' for women'))
     allowed.update(normalized(k) for k in endings(facts))
@@ -63,6 +62,8 @@ def _index(rows, facts, parts):
 
 def _anchor(text, pool):
     words = normalized(text).split()
+    if words[:2] == ['women','s']:
+        words = words[2:] + ['for','women']
     matches = [' '.join(words[i:j]) for j in range(len(words), 0, -1) for i in range(j)
                if ' '.join(words[i:j]) in pool and
                head_of(' '.join(words[i:j]))]
@@ -92,7 +93,7 @@ def _head_sources(pool, signals):
 
 def _intent(text):
     # Ignore generic contexts, punctuation, modifier order and warm/thermal synonyms.
-    words = set(normalized(text).split())
+    words = set(normalized(text).removeprefix('women s ').split())
     if words & {'warm','winter','thermal','cold'}:
         words.difference_update({'warm','winter','thermal','cold'})
         words.add('thermal')
@@ -102,7 +103,12 @@ def _intent(text):
 def _history(reserved):
     starts, ends, intents = Counter(), Counter(), Counter()
     for title in reserved:
-        start, split, end = normalized(title).partition(' for women ')
+        raw = normalized(title)
+        start, split, end = raw.partition(' for women ')
+        if raw.startswith('women s '):
+            match = re.match(r"women s (.*?\b(?:leggings|tights|trousers|joggers)) (.+)", raw)
+            if match:
+                start, split, end = match[1], True, match[2]
         if split:
             starts[start] += 1
             ends[end] += 1
@@ -130,7 +136,7 @@ def _selling_points(keys, left, facts):
     return max(0, score)
 
 
-def _title_beam(parts, facts, pool, signals, reserved):
+def _title_beam(parts, facts, pool, signals, reserved, *, exhaustive=False):
     starts, ends, intents = _history(reserved)
     best = defaultdict(dict)
     heroes = HERO.intersection(facts['features'])
@@ -147,7 +153,7 @@ def _title_beam(parts, facts, pool, signals, reserved):
             if ('Winter' in a and 'Winter' in b) or ('thermal' in left and b.endswith(('for Winter','for Cold Weather'))):
                 continue
             title = a + TITLE_SEPARATOR + b
-            if thermal_overlap(title) or normalized(title) in reserved:
+            if not has_title_connector(title) or thermal_overlap(title) or normalized(title) in reserved:
                 continue
             sources = (source_a, source_b)
             exact = sum(t.lower() in pool for t in (a,b))
@@ -165,14 +171,17 @@ def _title_beam(parts, facts, pool, signals, reserved):
             natural = 15 - int(' for ' in b)
             if other == 'thermals':
                 natural -= 3
+            if other == 'pantyhose':
+                natural -= 2
             if other == 'pants' and not right & {'thermal','fleece','yoga','plush'}:
                 natural -= 3
             if keys & {'plain','pull_on','smooth','tapered','wide_band'}:
                 natural -= 2
             if left & {'plain','pull_on','smooth'}:
                 natural -= 4
-            if ' with ' in b:
-                natural += 1
+            # Favour the compact possessive over extra prepositions on the same title.
+            if a.endswith(' for Women') and (' for ' in b or ' with ' in b):
+                natural -= 2
             if 'thick' in left and len(left) > 1:
                 natural -= 2
             if 'footless' in left and left & {'ankle','full'}:
@@ -181,18 +190,18 @@ def _title_beam(parts, facts, pool, signals, reserved):
                 natural -= 2
             if 'yoga' in keys and other != 'yoga pants':
                 natural -= 3
-            reuse = starts[normalized(a).removesuffix(' for women')] * 5 + ends[normalized(b)] * 4
+            reuse = starts[normalized(a).removeprefix('women s ').removesuffix(' for women')] * 5 + ends[normalized(b)] * 4
             novelty = max(0, 8 - reuse - 6 * intents[_intent(title)])
             length = 3 if 67 <= len(title) <= 73 else 2
             score = dict(search=search, distinctive=distinct, natural=min(natural, 15),
                          novelty=novelty, length=length)
             rank = (sum(score.values()), exact, -abs(len(title)-70), title)
-            slot = (head_of(other), keys, tuple(w for w in ('Layering','Everyday','Winter') if w in title))
+            # Retain all constraints which affect the remaining clauses.
+            slot = (head_of(other), keys, tuple(w for w in ('Layering','Everyday','Winter','Thermal') if w in title))
             old = best[strategy].get(slot)
             if not old or rank > old[0]:
                 best[strategy][slot] = (rank, title, keys, sources, score, strategy)
-    # Reserve four compatible attributes before pruning the title candidates.
-    # Otherwise richly modified titles can occupy every slot and starve the highlight.
+    # Keep candidates that leave evidence for at least one highlight clause.
     feasible = {}
     for strategy in STRATEGIES:
         counts = Counter()
@@ -200,9 +209,9 @@ def _title_beam(parts, facts, pool, signals, reserved):
             keys = candidate[2]
             if keys not in feasible:
                 free = set(facts['features']) - keys - HOLIDAYS - {'thermal','yoga'}
-                feasible[keys] = any(compatible(keys.union(extra)) for extra in combinations(free, 4))
+                feasible[keys] = any(compatible(keys | {k}) for k in free)
             second = head_of(candidate[1].split(TITLE_SEPARATOR)[1])
-            if feasible[keys] and counts[second] < 16:
+            if feasible[keys] and (exhaustive or counts[second] < 16):
                 yield candidate
                 counts[second] += 1
 
@@ -213,65 +222,123 @@ def _same_intent(a, b):
 
 
 @lru_cache(maxsize=8192)
-def _forms(keyword, pair):
-    return tuple(group_forms(keyword, *pair))
+def _forms(keyword, attrs):
+    return tuple(group_forms(keyword, *attrs))
+
+
+class Group(NamedTuple):
+    keyword: str
+    attrs: tuple
+    text: str
+    claims: frozenset
+    hits: int
+    reuse: int
+    penalty: int
 
 
 def _options(facts, pool, keywords, combos, head_sources):
-    used = Counter(term for pair in combos for term in pair)
-    for (a,x),(b,y) in combinations(endings(facts).items(), 2):
-        if family(head_of(a)) == family(head_of(b)):
+    used = Counter(term for combo in combos for term in combo)
+    for keyword, claim in endings(facts).items():
+        if any(_same_intent(keyword, old) for old in keywords):
             continue
-        if (x and x == y) or _same_intent(a,b):
-            continue
-        if any(_same_intent(k, old) for k in (a,b) for old in keywords):
-            continue
-        if 'Everyday' in a and 'Everyday' in b:
-            continue
-        pair = frozenset((normalized(a), normalized(b)))
-        if pair in combos:
-            continue
-        hits = sum(2 if term in pool else int(head_of(term) in head_sources) for term in pair)
-        yield a, b, {x,y} - {None}, hits, sum(used[k] for k in pair)
+        term = normalized(keyword)
+        hits = 2 if term in pool else int(head_of(term) in head_sources)
+        yield keyword, claim, hits, used[term]
 
 
-def _pairs(facts, pool, title, title_keys, options, highlights):
-    remaining = sorted(set(facts['features']) - title_keys - HOLIDAYS - {'thermal','yoga'})
-    holiday = HOLIDAYS.intersection(title_keys)
+def _choices(facts, title, title_keys, options):
+    """Build only evidence-backed clauses. Each noun can be visited at most once."""
+    occupied = {head_of(t) for t in title.split(TITLE_SEPARATOR)}
     forbidden = [w for w in ('Layering','Everyday','Winter') if w in title]
-    available = [(a,b,claims,hits,used) for a,b,claims,hits,used in options
-                 if not (claims & title_keys) - holiday and holiday <= claims
-                 and not any(w in a or w in b for w in forbidden)
-                 and not thermal_overlap(' '.join((title, a, b)))]
-    for four in combinations(remaining, 4):
-        if not compatible(title_keys.union(four)):
+    remaining = sorted(set(facts['features']) - title_keys - HOLIDAYS - {'thermal','yoga'})
+    by_head = defaultdict(list)
+    attrs = [pair for n in (1, 2) for pair in combinations(remaining, n)
+             if compatible(title_keys.union(pair))]
+    for keyword, claim, hits, reuse in options:
+        head = head_of(keyword)
+        if head in occupied or (claim in title_keys and claim not in HOLIDAYS):
             continue
-        attr_hit = any(normalized(w) in pool for k in four for w in LEXICON[k])
-        for a,b,claims,hits,used in available:
-            if claims.intersection(four) or not compatible(title_keys.union(four,claims)):
+        if 'Cold Weather' in title and keyword.startswith('Winter '):
+            continue
+        if any(w in keyword for w in forbidden) or thermal_overlap(title + ' ' + keyword):
+            continue
+        for pair in attrs:
+            claims = frozenset(pair) | ({claim} if claim else set())
+            if claim in pair or not compatible(title_keys | claims):
                 continue
-            for x,y in ((four[:2],four[2:]), (four[::2],four[1::2]), (four[2:],four[:2])):
-                # Prefer foot details with hosiery over generic layers or trousers.
-                awkward = sum(3 for kw, pair in ((a,x),(b,y))
-                              if ('footed' in pair and head_of(kw) in {'thermals','base layers'})
-                              or ('footless' in pair and head_of(kw) in {'pants','trousers'}))
-                for left, right in cartesian(_forms(a,x), _forms(b,y)):
-                    size = len(left) + len(right) + 2
-                    if not 110 <= size <= 125:
-                        continue
-                    text = left.capitalize() + ', ' + right
-                    if holiday:
-                        text = text.replace('christmas', 'Christmas').replace('halloween', 'Halloween')
-                    if text.count(' a ') > 3 or (highlights and normalized(text) in highlights):
-                        continue
-                    # Prefer varied phrasing over two identical conjunctions.
-                    penalty = awkward + int((' and ' in left) == (' and ' in right))
-                    penalty += 2 * (' featuring ' in left and ' featuring ' in right)
-                    penalty += int('plain' in four) + int('pull_on' in four)
-                    penalty += 2 * ('legwear' in text.lower())
-                    extra = dict(search=min(3, hits + int(attr_hit)), natural=-penalty,
-                                 novelty=max(0, 2-used), length=2 if size <= 120 else 0)
-                    yield text, (a,x,b,y), extra, abs(len(left)-len(right))
+            penalty = int('plain' in pair) + int('pull_on' in pair) + 2 * (head == 'legwear')
+            # General wearing contexts should not displace a concrete feature.
+            penalty += 2 * ('Everyday' in keyword) + (' for Layering' in keyword)
+            if (('footed' in pair and head in {'thermals','base layers'})
+                    or ('footless' in pair and head in {'pants','trousers'})):
+                penalty += 3
+            for text in _forms(keyword, pair):
+                by_head[head].append(Group(keyword, pair, text, claims, hits, reuse, penalty))
+    return by_head
+
+
+def _cycles(facts, pool, title, title_keys, options, combos, highlights, *, exhaustive=False):
+    """Extend or skip each remaining head within the character budget.
+
+    Keep competing partial phrases of different lengths and group counts.
+    The beam limits alternatives per bucket, never the number of groups.
+    """
+    by_head = _choices(facts, title, title_keys, options)
+    required = HOLIDAYS & title_keys
+    sourced = {k for k in facts['features'] if any(normalized(w) in pool for w in LEXICON[k])}
+    # Each state holds its accumulated text, claims, slots and search quality.
+    states = [('', frozenset(), (), 0)]
+    title_heads = [head_of(t) for t in title.split(TITLE_SEPARATOR)]
+    heads = sorted(by_head)
+    for index, head in enumerate(heads):
+        later = heads[index+1:]
+        room = sum(2 + max(len(g.text) for g in by_head[h]) for h in later)
+        shortest = min((len(g.text) + 2 for h in later for g in by_head[h]), default=126)
+        buckets = defaultdict(list)
+        for prefix, used, slots, quality in states:
+            if prefix and len(prefix) + room >= 110:
+                buckets[len(slots), len(prefix)//6, bool(used & required)].append((prefix, used, slots, quality))
+            for g in by_head[head]:
+                size = len(prefix) + len(g.text) + (2 if prefix else 0)
+                if size > 125 or size + room < 110 or g.claims & used or not compatible(used | g.claims):
+                    continue
+                if any(_same_intent(g.keyword, old.keyword) for old in slots):
+                    continue
+                text = prefix + ', ' + g.text if prefix else g.text.capitalize()
+                if (text.count(' a ') > 3 or text.count(' with ') > 3
+                        or text.lower().count('everyday') > 1 or thermal_overlap(text)):
+                    continue
+                claims = used | g.claims
+                groups = slots + (g,)
+                value = quality + 2*len(g.claims) + g.hits - g.penalty - min(2, g.reuse)
+                if size + shortest <= 125:
+                    buckets[len(groups), size//6, bool(claims & required)].append((text, claims, groups, value))
+                if size < 110 or not required <= claims:
+                    continue
+                if validate_heads(title_heads + [head_of(s.keyword) for s in groups], facts['core_heads']):
+                    continue
+                if frozenset(normalized(s.keyword) for s in groups) in combos:
+                    continue
+                if required:
+                    text = text.replace('christmas','Christmas').replace('halloween','Halloween')
+                if highlights and normalized(text) in highlights:
+                    continue
+                hits = sum(s.hits for s in groups) + bool(claims & sourced)
+                penalty = sum(s.penalty for s in groups)
+                penalty += 2 * max(0, text.count(' featuring ') - 1)
+                penalty += 2 * max(0, text.count(' for ') - 1)
+                penalty += max(0, text.count(' with ') - 1)
+                penalty += max(0, text.count(' and ') - 1)
+                extra = dict(search=min(3, hits), natural=-penalty,
+                             novelty=max(0, 2-sum(s.reuse for s in groups)),
+                             length=2 if size <= 120 else 0)
+                yield text, groups, extra, len(claims)
+        states = []
+        for bucket in buckets.values():
+            if exhaustive or len(heads) <= 2:
+                states.extend(bucket)
+            else:
+                states.extend(sorted(bucket, key=lambda s: s[3], reverse=True)[:6])
 
 
 def _note(text, anchor, pool, head_sources):
@@ -287,48 +354,52 @@ def _note(text, anchor, pool, head_sources):
 
 def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     facts = facts_for(product, obs)
+    # A bounded ranking pass can miss a valid arrangement. Before using any
+    # singular exhaust the distinct-head choices, without dropping partial fits.
     facts['core_heads'] = select_heads(facts, rows)
-    available = facts['core_heads']
-    heads = {head_of(h) for h in available}
-    if len({family(h) for h in heads}) < 4:
-        facts['review_notes'].append('独立大词不足四个，使用词库中已有的单复数各一次')
-    if len(heads) < 4:
-        raise AIError('适用大词不足四个，词库也没有可补位的单复数，请核对商品和词库')
+    for mode in ('rank', 'verify', 'inflect'):
+        if mode == 'inflect':
+            heads = select_heads(facts, rows, fallback=True)
+            if heads == facts['core_heads']:
+                break
+            facts['core_heads'] = heads
+        result, matched = _compose(product, rows, obs, meta, reserved, highlights, backend, facts,
+                                   exhaustive=mode != 'rank')
+        if result:
+            return result
+    if len({family(head_of(h)) for h in facts['core_heads']}) <= 3:
+        raise AIError('适用大词不足，无法在规定长度内组装亮点，请核对商品和词库')
+    raise AIError(f'需人工复核，{matched} 个匹配词、{len(facts["features"])} 个属性未找到同时通过事实、长度和去重检查的组合')
+
+
+def _compose(product, rows, obs, meta, reserved, highlights, backend, facts, *, exhaustive):
     parts = [list(title_parts(facts, first)) for first in (True,False)]
     pool, signals = _index(rows, facts, parts)
     titles, keywords, combos = reserved
     winner = None
     count = 0
     head_sources = _head_sources(pool, signals)
-    options = defaultdict(list)
-    primary = facts['category']
-    for option in _options(facts, pool, keywords, combos, head_sources):
-        pair = (head_of(option[0]), head_of(option[1]))
-        for second in heads:
-            if not validate_heads((primary, second, *pair), available):
-                options[second].append(option)
-    beam = sorted(_title_beam(parts, facts, pool, signals, titles), reverse=True)
+    options = list(_options(facts, pool, keywords, combos, head_sources))
+    beam = sorted(_title_beam(parts, facts, pool, signals, titles, exhaustive=exhaustive), reverse=True)
     confidence = 25 if obs['confidence']=='high' else 20
     for priority, title, keys, sources, base, strategy in beam:
         # No remaining highlight can add more than 3 search + 2 novelty + 2 length.
         if winner and priority[0] + confidence + 7 < winner[0][0]:
             break
         best = None
-        second = head_of(title.split(TITLE_SEPARATOR)[1])
-        for text, slots, extra, imbalance in _pairs(facts, pool, title, keys, options[second], highlights):
+        for text, slots, extra, coverage in _cycles(facts, pool, title, keys, options, combos, highlights, exhaustive=exhaustive):
             count += 1
             breakdown = dict(base, facts=confidence)
             for k,v in extra.items():
                 breakdown[k] = max(0, breakdown[k] + v)
-            rank = (sum(breakdown.values()), -abs(len(text)-115), -imbalance, title, text)
+            rank = (sum(breakdown.values()), coverage, len(slots), -abs(len(text)-115), title, text)
             if not best or rank > best[0]:
                 best = rank, breakdown, slots, strategy, sources
         if not best or (winner and best[0] <= winner[0]):
             continue
         rank, breakdown, slots, strategy, sources = best
-        a,x,b,y = slots
-        groups = [dict(attributes=[LEXICON[k][1] for k in pair], keyword=keyword)
-                  for keyword, pair in ((a,x),(b,y))]
+        groups = [dict(attributes=[LEXICON[k][1] for k in slot.attrs], keyword=slot.keyword)
+                  for slot in slots]
         title, text = rank[-2:]
         title = display_title(title)
         tails = title.split(TITLE_SEPARATOR)
@@ -336,7 +407,7 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         for group in groups:
             k = group['keyword']
             notes.append(_note(k,_anchor(k,pool),pool,head_sources))
-        used_heads = [head_of(k) for k in (*tails, a, b)]
+        used_heads = [n['core_word'] for n in notes]
         assigned = dict(core_words=used_heads, writer_rule_version=REVISION, selected_keyword_category=product['selected_keyword_category'],
                         backend=backend, vision_tags=obs, fact_evidence=facts, source_notes=notes,
                         vision_facts={'可见细节':dict(value=obs.get('evidence'),confidence=obs['confidence'])},
@@ -349,6 +420,9 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     if winner:
         rank, assigned = winner
         assigned['pair_count'] = count
+        heads = assigned['core_words']
+        if len(set(map(family, heads))) < len(heads):
+            facts['review_notes'].append('独立大词无法组成合规文案，已使用词库中已有的单复数各一次')
         return dict(result=dict(title=display_title(rank[-2]), highlight=rank[-1], issues=[],
-                                mechanical_pass=True), assigned=assigned)
-    raise AIError(f'需人工复核，{len(pool)} 个匹配词、{len(facts["features"])} 个属性未找到同时通过事实、长度和去重检查的组合')
+                                mechanical_pass=True), assigned=assigned), len(pool)
+    return None, len(pool)

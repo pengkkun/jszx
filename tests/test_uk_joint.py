@@ -39,10 +39,11 @@ def test_safe_pool_and_score():
     assert a['candidate_count'] == run(BANK)['assigned']['candidate_count']
     assert a['score'] == sum(a['score_breakdown'].values()) <= 100
     assert a['pair_count'] > 1
+    assert {'for', 'with'} & set(r['title'].lower().split())
     assert 'Yoga Pants' in r['title'] and 'Fleece-Lined' in r['title']
     assert set(a['source_notes'][0]['sources']) == {'xiyou_system','personal'}
     assert not pair_contract.errors(r['title'], [r['highlight']], a)
-    assert len(a['selected_composition']['cycle_groups']) == 2
+    assert len(a['selected_composition']['cycle_groups']) == len(r['highlight'].split(', '))
     assert 110 <= len(r['highlight']) <= 120
     for phrase in ('Nike', 'Boys', 'XXXL', 'Blue', 'Lace'):
         assert pair_contract.errors(r['title'].replace('Women', phrase), [r['highlight']], a)
@@ -127,7 +128,7 @@ def test_review_reparses_templates_and_legacy_without_trusting_slots():
     rep = run(BANK)
     a, result = rep['assigned'], rep['result']
     text = result['highlight']
-    assert ' on ' not in text and ' with ' in text
+    assert ' on ' not in text and any(link in text for link in (' with ', ' featuring '))
     caps = dict(facts=25, search=25, distinctive=20, natural=15, novelty=10, length=5)
     assert a['score_breakdown'].keys() == caps.keys()
     assert all(0 <= value <= caps[key] for key, value in a['score_breakdown'].items())
@@ -206,9 +207,9 @@ def test_joint_head_allocation_rechecks_edits_and_exact_separator():
     a, r = rep['assigned'], rep['result']
     title, highlight = r['title'], r['highlight']
     assert title.count(' - ') == 1 and ',' not in title
-    assert 'Fleece-Lined' in title and highlight.count(', ') == 1
+    assert 'Fleece-Lined' in title and highlight.count(', ') >= 1
     terms = [head_of(t) for t in title.split(' - ') + highlight.split(', ')]
-    assert terms == a['core_words'] and len({family(t) for t in terms}) == 4
+    assert terms == a['core_words'] and len({family(t) for t in terms}) == len(terms)
     assert 'legging' not in terms
     for sep in (', ', ' – ', '-', '  -  '):
         assert pair_contract.errors(title.replace(' - ',sep), [highlight], a)
@@ -244,7 +245,7 @@ def test_footed_tights_no_wrong_category_and_legacy_grandfathered():
     rep = compose(dict(PRODUCT,name='高腰加绒连裤袜'),BANK+[dict(phrase='tights')],
                   tags, {}, (set(),set(),set()), set())
     heads = rep['assigned']['core_words']
-    assert heads[0]=='tights' and len(set(heads))==4
+    assert heads[0]=='tights' and len(set(heads))==len(heads)
     assert not {'leggings','joggers','trousers','bottoms','pants'} & set(heads)
     legacy = dict(run(BANK)['assigned'], writer_rule_version='v150_uk_joint_2')
     title = 'Fleece-Lined Leggings for Women, High-Waisted Full-Length Yoga Pants'
@@ -280,3 +281,71 @@ def test_bank_can_use_both_short_and_audience_last_queries():
     assert set(pool) == {'warm leggings','thermal leggings women'}
     assert _anchor('Thermal Leggings for Women',pool) == 'thermal leggings women'
     assert _anchor('Warm Leggings for Women',pool) == 'warm leggings'
+
+
+def test_dynamic_four_clauses_reparse_and_block_same_head_with_new_modifier():
+    from app.uk_grammar import parse_group
+    from app.uk_facts import REVISION, FIXED_HEADS_REVISION
+    from app.uk_heads import select_heads
+    obs = dict(TAGS, visible=['wide_band','pull_on','smooth','faux_sheer','footless'])
+    facts = facts_for(dict(PRODUCT, name='高腰假透肉加绒打底裤'), obs)
+    facts['core_heads'] = select_heads(facts, BANK)
+    a = dict(writer_rule_version=REVISION, fact_evidence=facts, vision_tags=obs)
+    title = "Women's Faux-Sheer Fleece-Lined Leggings - Warm Pants for Everyday Wear"
+    text = ('Base layers with a footless design, bottoms with a pull-on style, '
+            'full-length thermals, tights with a smooth outer finish')
+    no_link = "Women's Faux-Sheer Fleece-Lined Leggings - High-Waisted Slim-Fit Pants"
+    assert any('for' in message and 'with' in message
+               for message in pair_contract.errors(no_link, [text], a))
+    assert not pair_contract.errors('Faux-Sheer Fleece-Lined Leggings for Women - High-Waisted Slim-Fit Pants', [text], a)
+    assert not pair_contract.errors("Women's Faux-Sheer Fleece-Lined Leggings - Slim-Fit Pants with a High Waist", [text], a)
+    assert pair_contract.errors("Women's Faux-Sheer Fleece-Lined Leggings - Slim-Fit Pants with Pockets", [text], a)
+    assert all(len(parse_group(x)[1]) == 1 for x in text.split(', '))
+    assert not pair_contract.errors(title, [text], a)
+    assert pair_contract.errors(title, [text.replace('tights', 'leggings')], a)
+    assert pair_contract.errors(title, [text.replace('tights', 'bottoms')], a)
+    assert pair_contract.errors(title, [text], dict(a, writer_rule_version=FIXED_HEADS_REVISION))
+
+
+def test_dynamic_head_count_and_shared_context_do_not_trigger_singular():
+    from app.uk_heads import shared_core_phrase
+    assert shared_core_phrase('Base Layers for Everyday Wear')
+    assert not shared_core_phrase('High Waisted Thermal Leggings')
+    assert not shared_core_phrase('Christmas Base Layers')
+    # Four distinct, compatible heads suffice for this sparse product.
+    tags = dict(category='leggings', pattern='plain', material='fleece', fit='other',
+                length='other', confidence='medium', visible=['footless','pull_on','thick'])
+    rows = BANK + [dict(phrase='legging'),dict(phrase='high waisted leggings for women')]
+    sparse = compose(dict(PRODUCT,name='加绒加厚高腰女裤'), rows, tags, {},
+                     (set(),set(),set()), set())['assigned']
+    assert len(sparse['selected_composition']['cycle_groups']) == 2
+    assert 'legging' not in sparse['core_words']
+    rich = run(BANK+[dict(phrase='legging')])['assigned']
+    assert len(rich['selected_composition']['cycle_groups']) >= 3
+    assert 'legging' not in rich['core_words']
+
+
+def test_distinct_verification_pass_runs_before_inflecting(monkeypatch):
+    import app.uk_pair as joint
+    real = joint._cycles
+    def truncated(*args, **kwargs):
+        if kwargs['exhaustive']:
+            yield from real(*args, **kwargs)
+    monkeypatch.setattr(joint, '_cycles', truncated)
+    rep = run(BANK+[dict(phrase='legging')], visible=['footless', 'pull_on'])
+    assert 'legging' not in rep['assigned']['core_words']
+
+
+def test_audience_variants_and_legacy_dash_drafts():
+    from app.uk_pair import _history
+    from app.uk_facts import FIXED_HEADS_REVISION
+    starts, ends, _ = _history({"Women's Fleece-Lined Leggings - High-Waisted Yoga Pants",
+                                'Fleece-Lined Leggings for Women - High-Waisted Yoga Pants'})
+    assert starts['fleece lined leggings'] == ends['high waisted yoga pants'] == 2
+    rep = run(BANK)
+    old = dict(rep['assigned'], writer_rule_version=FIXED_HEADS_REVISION)
+    old['fact_evidence'] = dict(old['fact_evidence'], revision=FIXED_HEADS_REVISION)
+    title = 'Fleece-Lined Leggings for Women - Slim-Fit Yoga Pants with a High Waist'
+    hl = ('Bottoms with a decorative patch and a smooth outer finish, '
+          'full-length thermals with a footless design for layering')
+    assert not pair_contract.errors(title, [hl], old)

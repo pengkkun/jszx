@@ -3,8 +3,9 @@ import re
 from .llm import AIError
 from .short_pair_v150 import claim_evidence
 
-REVISION = 'v150_uk_joint_3'
-REVISIONS = {'v150_uk_joint_1', 'v150_uk_joint_2', REVISION}
+REVISION = 'v150_uk_joint_4'
+FIXED_HEADS_REVISION = 'v150_uk_joint_3'
+REVISIONS = {'v150_uk_joint_1', 'v150_uk_joint_2', FIXED_HEADS_REVISION, REVISION}
 CATEGORIES = {'UK女士保暖裤', 'UK女士紧身裤', 'UK女士连裤袜', 'UK女士保暖长裤'}
 
 # One semantic key per attribute. Variants under a key cannot occupy two slots.

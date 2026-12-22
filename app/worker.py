@@ -265,6 +265,8 @@ class GenerateWorker(QThread):
         """Successful saved drafts survive retries. Replacing one's own draft releases its slots."""
         from .keywords import normalized
         from .short_pair_v150 import cross_sku_is_shared_keyword
+        from .uk_facts import REVISIONS
+        from .uk_heads import shared_core_phrase
         titles, keywords, combos = set(), set(), set()
         for draft in self.store.drafts():
             data = draft.get('assigned') or {}
@@ -274,14 +276,15 @@ class GenerateWorker(QThread):
                 continue
             titles.add(normalized(draft['title']))
             if data.get('highlight_edited'):
-                from .uk_facts import REVISIONS
                 if data.get('writer_rule_version') in REVISIONS and draft.get('bullets'):
                     from .uk_audit import keyword_combo
                     combos.add(keyword_combo(draft['bullets'][0]))
                 continue  # The original keyword groups no longer describe the edited text.
             groups = (data.get('selected_composition') or {}).get('cycle_groups') or []
             terms = [g['keyword'] for g in groups if g.get('keyword')]
-            keywords.update(k for k in terms if not cross_sku_is_shared_keyword(k))
+            uk = data.get('writer_rule_version') in REVISIONS
+            keywords.update(k for k in terms if not cross_sku_is_shared_keyword(k)
+                            and not (uk and shared_core_phrase(k)))
             if terms:
                 combos.add(frozenset(normalized(k) for k in terms))
         return titles, keywords, combos
