@@ -172,7 +172,7 @@ def test_batch_reservations_and_market_signals():
     before = keyword_combo(first['highlight'])
     second = compose(PRODUCT, BANK, TAGS, {}, ({title}, set(), {before}),
                      {normalized(first['highlight'])})['result']
-    assert first['title'].split(', ')[0] != second['title'].split(', ')[0]
+    assert first['title'].split(' - ')[0] != second['title'].split(' - ')[0]
     assert keyword_combo(second['highlight']) != before
     starts, ends, intents = _history({title})
     assert starts and ends and intents[_intent(first['title'])] == 1
@@ -198,3 +198,85 @@ def test_sparse_and_footed_products_keep_enough_attributes():
                 tags, {}, (set(),set(),set()), set())['result']
     assert 'Faux-Sheer' in r['title'] or 'Sheer Look' in r['title']
     assert 'Thermal' not in r['title'] and 'Leggings' not in r['title']
+
+
+def test_joint_head_allocation_rechecks_edits_and_exact_separator():
+    from app.uk_heads import head_of, family
+    rep = run(BANK + [{'phrase':'legging'}])
+    a, r = rep['assigned'], rep['result']
+    title, highlight = r['title'], r['highlight']
+    assert title.count(' - ') == 1 and ',' not in title
+    assert 'Fleece-Lined' in title and highlight.count(', ') == 1
+    terms = [head_of(t) for t in title.split(' - ') + highlight.split(', ')]
+    assert terms == a['core_words'] and len({family(t) for t in terms}) == 4
+    assert 'legging' not in terms
+    for sep in (', ', ' – ', '-', '  -  '):
+        assert pair_contract.errors(title.replace(' - ',sep), [highlight], a)
+    # Changing modifiers must not conceal the same category noun.
+    changed = highlight.lower().replace(terms[2], 'leggings', 1)
+    assert any('大词' in err for err in pair_contract.errors(title, [changed], a))
+    duplicate = title.replace('Yoga Pants', 'Yoga Leggings')
+    assert any('大词' in err for err in pair_contract.errors(duplicate, [highlight], a))
+    assert pair_contract.errors(title, [highlight.replace(', ', ' - ')], a)
+
+
+def test_singular_only_for_shortage_and_only_from_standalone_word():
+    p = dict(PRODUCT, name='女士高腰打底裤')
+    tags = dict(TAGS, material='other')
+    def write(extra):
+        return compose(p, BANK + extra, tags, {}, (set(),set(),set()), set())
+    with pytest.raises(AIError, match='不足'):
+        write([dict(phrase='kids legging')])
+    rep = write([dict(phrase='legging', kind='core')])
+    a,r = rep['assigned'],rep['result']
+    heads = a['core_words']
+    assert len(set(heads)) == 4 and 'leggings' in heads[:2] and 'legging' in heads[2:]
+    assert '单复数' in a['fact_evidence']['review_notes'][0]
+    assert not pair_contract.errors(r['title'], [r['highlight']], a)
+    assert pair_contract.errors(r['title'],[r['highlight'].lower().replace('legging style','leggings')],a)
+    a['fact_evidence']['core_heads'].append('trousers')
+    assert any('单复数' in err for err in pair_contract.errors(r['title'], [r['highlight']], a))
+
+
+def test_footed_tights_no_wrong_category_and_legacy_grandfathered():
+    tags = dict(category='tights', fit='skinny', length='footed', material='fleece',
+                pattern='plain', visible=['wide_band','pull_on','smooth'], confidence='high')
+    rep = compose(dict(PRODUCT,name='高腰加绒连裤袜'),BANK+[dict(phrase='tights')],
+                  tags, {}, (set(),set(),set()), set())
+    heads = rep['assigned']['core_words']
+    assert heads[0]=='tights' and len(set(heads))==4
+    assert not {'leggings','joggers','trousers','bottoms','pants'} & set(heads)
+    legacy = dict(run(BANK)['assigned'], writer_rule_version='v150_uk_joint_2')
+    title = 'Fleece-Lined Leggings for Women, High-Waisted Full-Length Yoga Pants'
+    text = ('Smooth leggings with a close fit for everyday wear, thermal leggings '
+            'with a footless design and a decorative patch')
+    assert not pair_contract.errors(title,[text],legacy)
+    assert pair_contract.errors(title,[text.replace('a close fit','a loose fit')],legacy)
+
+
+def test_garment_family_identity_and_thermal_overlap():
+    from app.uk_heads import family, head_of, thermal_overlap, validate_heads
+    assert head_of('HIGH-WAISTED Yoga Pants') == 'pants'
+    assert head_of('Everyday Base Layers for Women') == 'base layers'
+    assert head_of('Fleece-Lined Leggings for Women') == 'leggings'
+    assert family(head_of('Legging Style')) == 'leggings'
+    assert not head_of('tights and leggings')
+    assert thermal_overlap('Thermals, thermal tights')
+    assert not thermal_overlap('Thermal tights and a plain finish')
+    assert validate_heads(['leggings','bottoms','pants','leggings'],
+                          ['leggings','bottoms','yoga pants','thermals'])
+
+
+def test_bank_can_use_both_short_and_audience_last_queries():
+    from app.uk_pair import _anchor, _index
+    from app.uk_grammar import title_parts
+    from app.uk_heads import select_heads
+    f = facts_for(PRODUCT, TAGS)
+    rows = [dict(phrase=t) for t in ('warm leggings', 'thermal leggings women',
+                                    'kids thermal leggings women')]
+    f['core_heads'] = select_heads(f, rows)
+    parts = [list(title_parts(f, first)) for first in (True, False)]
+    pool, _ = _index(rows, f, parts)
+    assert set(pool) == {'warm leggings','thermal leggings women'}
+    assert _anchor('Thermal Leggings for Women',pool) == 'thermal leggings women'
+    assert _anchor('Warm Leggings for Women',pool) == 'warm leggings'

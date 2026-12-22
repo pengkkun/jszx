@@ -1531,6 +1531,11 @@ class MainWindow(QMainWindow):
             texts.append(f'【短标题亮点 · 后端 {assign.get("backend","?")}】标题 {len(d.get("title",""))} 字符 / 亮点 {len(hl)} 字符（要求 65–75 / {low}–125）')
             if assign.get('manually_edited'):
                 texts.append('已人工编辑，以下为原生成稿的词组和来源，请复核改动。')
+            if assign.get('core_words'):
+                from .uk_heads import TITLE_SEPARATOR, head_of
+                heads = [head_of(part) for part in d['title'].split(TITLE_SEPARATOR) + hl.split(', ')]
+                if len(heads) == 4 and all(heads):
+                    texts.append(f'标题大词：{heads[0]} / {heads[1]}　亮点大词：{heads[2]} / {heads[3]}')
             for i,t in enumerate(sel.get('tails') or [],1):
                 if t:texts.append(f'长尾{i}：{t}')
             for i,g in enumerate(sel.get('cycle_groups') or [],1):

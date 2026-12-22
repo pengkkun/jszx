@@ -8,6 +8,8 @@ from . import pair_contract
 from .keywords import normalized
 from .llm import AIError
 from .uk_facts import REVISION, HERO, HOLIDAYS, LEXICON, compatible, facts_for, nouns
+from .uk_heads import (TITLE_SEPARATOR, family, head_of, select_heads,
+                       thermal_overlap, validate_heads)
 from .uk_grammar import endings, group_forms, title_parts, display_title
 from .short_pair_v150 import keyword_cluster_conflict
 
@@ -16,11 +18,22 @@ STRATEGIES = {'A': '双长尾原词', 'B': '属性增强', 'C': '双核心组合
 
 def _index(rows, facts, parts):
     """Match complete safe phrases only. Never salvage a substring of a rejected row."""
-    allowed = set(nouns(facts))
+    heads = nouns(facts)
+    allowed = set(heads)
     for group in parts:
-        allowed.update(text.lower() for text, _, _ in group)
+        for text, _, _ in group:
+            # Title one requires the audience suffix. Its unsuffixed core
+            # remains valid even though title two cannot reuse that noun.
+            allowed.add(text.lower())
+            allowed.add(text.lower().removesuffix(' for women'))
     allowed.update(normalized(k) for k in endings(facts))
-    allowed.update(head+' for women' for head in nouns(facts))
+    allowed.update(head+' for women' for head in heads)
+    allowed.update(head_of(head) for head in heads)
+    allowed.update(normalized(k) + ' for women' for k in endings(facts) if ' for ' not in k)
+    # Common query order in the UK spreadsheets. Still require the whole phrase
+    # to describe an approved combination. Never strip arbitrary modifiers.
+    allowed.update(k.removesuffix(' for women') + ' women'
+                   for k in list(allowed) if k.endswith(' for women'))
     for key in facts['features']:
         allowed.update(v.lower().replace('-', ' ') for v in LEXICON[key])
     pool = defaultdict(set)
@@ -52,12 +65,29 @@ def _anchor(text, pool):
     words = normalized(text).split()
     matches = [' '.join(words[i:j]) for j in range(len(words), 0, -1) for i in range(j)
                if ' '.join(words[i:j]) in pool and
-               set(words[i:j]) & {'leggings','trousers','joggers','tights','bottoms','pants'}]
+               head_of(' '.join(words[i:j]))]
+    if words[-2:] == ['for', 'women']:
+        query = ' '.join(words[:-2] + ['women'])
+        if query in pool and head_of(query):
+            matches.append(query)
     if not matches and 'thermal' in words:
-        alternate = ' '.join(words).replace('thermal','warm').removesuffix(' for women')
+        alternate = ' '.join('warm' if w == 'thermal' else w for w in words).removesuffix(' for women')
         if alternate in pool:
             return alternate
     return max(matches, key=lambda k: (len(k.split()), 'xiyou_system' in pool[k]), default='')
+
+
+def _head_sources(pool, signals):
+    best = {}
+    for phrase in pool:
+        head = head_of(phrase)
+        if not head:
+            continue
+        rank = (phrase == head, 'xiyou_system' in pool[phrase], signals[phrase],
+                -len(phrase.split()), phrase)
+        if head not in best or rank > best[head]:
+            best[head] = rank
+    return {k: v[-1] for k,v in best.items()}
 
 
 def _intent(text):
@@ -109,15 +139,15 @@ def _title_beam(parts, facts, pool, signals, reserved):
     first, second = [[(t, k, h, _anchor(t, pool)) for t,k,h in side] for side in parts]
     for a, left, head, source_a in first:
         for b, right, other, source_b in second:
-            if not (source_a or source_b) or left & right or not 65 <= len(a)+len(b)+2 <= 75:
+            if not (source_a or source_b) or left & right or not 65 <= len(a)+len(b)+len(TITLE_SEPARATOR) <= 75:
                 continue
             keys = left | right
             if not compatible(keys) or not holiday <= keys or (heroes and not keys & heroes):
                 continue
             if ('Winter' in a and 'Winter' in b) or ('thermal' in left and b.endswith(('for Winter','for Cold Weather'))):
                 continue
-            title = a+', '+b
-            if normalized(title) in reserved:
+            title = a + TITLE_SEPARATOR + b
+            if thermal_overlap(title) or normalized(title) in reserved:
                 continue
             sources = (source_a, source_b)
             exact = sum(t.lower() in pool for t in (a,b))
@@ -132,9 +162,15 @@ def _title_beam(parts, facts, pool, signals, reserved):
             search = sum(_market_value(s, pool, signals)
                          for s in sources if s)
             distinct = _selling_points(keys, left, facts)
-            natural = 15 - 3*(head == other) - int(' for ' in b)
+            natural = 15 - int(' for ' in b)
+            if other == 'thermals':
+                natural -= 3
+            if other == 'pants' and not right & {'thermal','fleece','yoga','plush'}:
+                natural -= 3
             if keys & {'plain','pull_on','smooth','tapered','wide_band'}:
                 natural -= 2
+            if left & {'plain','pull_on','smooth'}:
+                natural -= 4
             if ' with ' in b:
                 natural += 1
             if 'thick' in left and len(left) > 1:
@@ -151,7 +187,7 @@ def _title_beam(parts, facts, pool, signals, reserved):
             score = dict(search=search, distinctive=distinct, natural=min(natural, 15),
                          novelty=novelty, length=length)
             rank = (sum(score.values()), exact, -abs(len(title)-70), title)
-            slot = (keys, tuple(w for w in ('Layering','Everyday','Winter') if w in title))
+            slot = (head_of(other), keys, tuple(w for w in ('Layering','Everyday','Winter') if w in title))
             old = best[strategy].get(slot)
             if not old or rank > old[0]:
                 best[strategy][slot] = (rank, title, keys, sources, score, strategy)
@@ -159,17 +195,16 @@ def _title_beam(parts, facts, pool, signals, reserved):
     # Otherwise richly modified titles can occupy every slot and starve the highlight.
     feasible = {}
     for strategy in STRATEGIES:
-        count = 0
+        counts = Counter()
         for candidate in sorted(best[strategy].values(), reverse=True):
             keys = candidate[2]
             if keys not in feasible:
                 free = set(facts['features']) - keys - HOLIDAYS - {'thermal','yoga'}
                 feasible[keys] = any(compatible(keys.union(extra)) for extra in combinations(free, 4))
-            if feasible[keys]:
+            second = head_of(candidate[1].split(TITLE_SEPARATOR)[1])
+            if feasible[keys] and counts[second] < 16:
                 yield candidate
-                count += 1
-                if count == 16:
-                    break
+                counts[second] += 1
 
 
 @lru_cache(maxsize=2048)
@@ -182,9 +217,11 @@ def _forms(keyword, pair):
     return tuple(group_forms(keyword, *pair))
 
 
-def _options(facts, pool, keywords, combos):
+def _options(facts, pool, keywords, combos, head_sources):
     used = Counter(term for pair in combos for term in pair)
     for (a,x),(b,y) in combinations(endings(facts).items(), 2):
+        if family(head_of(a)) == family(head_of(b)):
+            continue
         if (x and x == y) or _same_intent(a,b):
             continue
         if any(_same_intent(k, old) for k in (a,b) for old in keywords):
@@ -194,7 +231,8 @@ def _options(facts, pool, keywords, combos):
         pair = frozenset((normalized(a), normalized(b)))
         if pair in combos:
             continue
-        yield a, b, {x,y} - {None}, len(pair & pool.keys()), sum(used[k] for k in pair)
+        hits = sum(2 if term in pool else int(head_of(term) in head_sources) for term in pair)
+        yield a, b, {x,y} - {None}, hits, sum(used[k] for k in pair)
 
 
 def _pairs(facts, pool, title, title_keys, options, highlights):
@@ -203,7 +241,8 @@ def _pairs(facts, pool, title, title_keys, options, highlights):
     forbidden = [w for w in ('Layering','Everyday','Winter') if w in title]
     available = [(a,b,claims,hits,used) for a,b,claims,hits,used in options
                  if not (claims & title_keys) - holiday and holiday <= claims
-                 and not any(w in a or w in b for w in forbidden)]
+                 and not any(w in a or w in b for w in forbidden)
+                 and not thermal_overlap(' '.join((title, a, b)))]
     for four in combinations(remaining, 4):
         if not compatible(title_keys.union(four)):
             continue
@@ -212,6 +251,10 @@ def _pairs(facts, pool, title, title_keys, options, highlights):
             if claims.intersection(four) or not compatible(title_keys.union(four,claims)):
                 continue
             for x,y in ((four[:2],four[2:]), (four[::2],four[1::2]), (four[2:],four[:2])):
+                # Prefer foot details with hosiery over generic layers or trousers.
+                awkward = sum(3 for kw, pair in ((a,x),(b,y))
+                              if ('footed' in pair and head_of(kw) in {'thermals','base layers'})
+                              or ('footless' in pair and head_of(kw) in {'pants','trousers'}))
                 for left, right in cartesian(_forms(a,x), _forms(b,y)):
                     size = len(left) + len(right) + 2
                     if not 110 <= size <= 125:
@@ -222,28 +265,48 @@ def _pairs(facts, pool, title, title_keys, options, highlights):
                     if text.count(' a ') > 3 or (highlights and normalized(text) in highlights):
                         continue
                     # Prefer varied phrasing over two identical conjunctions.
-                    penalty = int((' and ' in left) == (' and ' in right))
+                    penalty = awkward + int((' and ' in left) == (' and ' in right))
                     penalty += 2 * (' featuring ' in left and ' featuring ' in right)
                     penalty += int('plain' in four) + int('pull_on' in four)
-                    extra = dict(search=hits + int(attr_hit), natural=-penalty,
+                    penalty += 2 * ('legwear' in text.lower())
+                    extra = dict(search=min(3, hits + int(attr_hit)), natural=-penalty,
                                  novelty=max(0, 2-used), length=2 if size <= 120 else 0)
                     yield text, (a,x,b,y), extra, abs(len(left)-len(right))
 
 
-def _note(text, anchor, pool):
-    return dict(phrase=text, operation=('词库匹配' if normalized(text) == anchor else
+def _note(text, anchor, pool, head_sources):
+    head = head_of(text)
+    if not anchor and head in head_sources:
+        source = head_sources[head]
+        return dict(phrase=text, core_word=head, operation='仅取适用品类词，来自 '+source,
+                    sources=sorted(pool[source], key=lambda s:(s!='xiyou_system',s))[:4])
+    return dict(phrase=text, core_word=head, operation=('词库匹配' if normalized(text) == anchor else
                 '依据商品属性扩展 '+anchor if anchor else '本地属性和品类组合'),
                 sources=sorted(pool.get(anchor, []), key=lambda s:(s!='xiyou_system',s))[:4])
 
 
 def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     facts = facts_for(product, obs)
+    facts['core_heads'] = select_heads(facts, rows)
+    available = facts['core_heads']
+    heads = {head_of(h) for h in available}
+    if len({family(h) for h in heads}) < 4:
+        facts['review_notes'].append('独立大词不足四个，使用词库中已有的单复数各一次')
+    if len(heads) < 4:
+        raise AIError('适用大词不足四个，词库也没有可补位的单复数，请核对商品和词库')
     parts = [list(title_parts(facts, first)) for first in (True,False)]
     pool, signals = _index(rows, facts, parts)
     titles, keywords, combos = reserved
     winner = None
     count = 0
-    options = list(_options(facts, pool, keywords, combos))
+    head_sources = _head_sources(pool, signals)
+    options = defaultdict(list)
+    primary = facts['category']
+    for option in _options(facts, pool, keywords, combos, head_sources):
+        pair = (head_of(option[0]), head_of(option[1]))
+        for second in heads:
+            if not validate_heads((primary, second, *pair), available):
+                options[second].append(option)
     beam = sorted(_title_beam(parts, facts, pool, signals, titles), reverse=True)
     confidence = 25 if obs['confidence']=='high' else 20
     for priority, title, keys, sources, base, strategy in beam:
@@ -251,11 +314,12 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         if winner and priority[0] + confidence + 7 < winner[0][0]:
             break
         best = None
-        for text, slots, extra, imbalance in _pairs(facts, pool, title, keys, options, highlights):
+        second = head_of(title.split(TITLE_SEPARATOR)[1])
+        for text, slots, extra, imbalance in _pairs(facts, pool, title, keys, options[second], highlights):
             count += 1
             breakdown = dict(base, facts=confidence)
             for k,v in extra.items():
-                breakdown[k] += v
+                breakdown[k] = max(0, breakdown[k] + v)
             rank = (sum(breakdown.values()), -abs(len(text)-115), -imbalance, title, text)
             if not best or rank > best[0]:
                 best = rank, breakdown, slots, strategy, sources
@@ -267,12 +331,13 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
                   for keyword, pair in ((a,x),(b,y))]
         title, text = rank[-2:]
         title = display_title(title)
-        tails = title.split(', ')
-        notes = [_note(t,s,pool) for t,s in zip(tails,sources)]
+        tails = title.split(TITLE_SEPARATOR)
+        notes = [_note(t,s,pool,head_sources) for t,s in zip(tails,sources)]
         for group in groups:
             k = group['keyword']
-            notes.append(_note(k,_anchor(k,pool),pool))
-        assigned = dict(writer_rule_version=REVISION, selected_keyword_category=product['selected_keyword_category'],
+            notes.append(_note(k,_anchor(k,pool),pool,head_sources))
+        used_heads = [head_of(k) for k in (*tails, a, b)]
+        assigned = dict(core_words=used_heads, writer_rule_version=REVISION, selected_keyword_category=product['selected_keyword_category'],
                         backend=backend, vision_tags=obs, fact_evidence=facts, source_notes=notes,
                         vision_facts={'可见细节':dict(value=obs.get('evidence'),confidence=obs['confidence'])},
                         selected_composition=dict(tails=tails,cycle_groups=groups), score=rank[0],

@@ -1,7 +1,7 @@
 {
-  "release_version": "0.10.43",
-  "release_display": "v0.10.43",
-  "edition": "英国女士裤装卖点排序、批次去重和本地亮点句式",
+  "release_version": "0.10.44",
+  "release_display": "v0.10.44",
+  "edition": "英国女士裤装标题与亮点的核心大词分配及审核",
   "entry_script": "PyCharm_直接运行.py",
   "version_check_script": "PyCharm_检查当前版本.py",
   "title_min": 180,

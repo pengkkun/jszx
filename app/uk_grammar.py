@@ -1,5 +1,6 @@
 """Finite phrase grammar shared by the UK writer and the review parser."""
 from itertools import combinations
+from .uk_heads import DESIGNS, head_of, family
 from .uk_facts import LEXICON, HOLIDAYS, PATTERNS, compatible, nouns
 
 # Prefer English modifier order (shape, design, construction, purpose).
@@ -12,6 +13,9 @@ def title_parts(facts, first):
     keys = set(facts['features']) & LEXICON.keys()
     primary = facts['category']
     heads = [primary] if first else sorted(nouns(facts))
+    if 'core_heads' in facts and not first:
+        heads = [h for h in heads if family(head_of(h)) != primary
+                 and h not in DESIGNS.values() and h not in ('base layers', 'legwear')]
     for n in (1, 2):
         for mods in combinations(sorted(keys, key=lambda k: (ORDER.index(k) if k in ORDER else 20, k)), n):
             selected = frozenset(mods)
@@ -31,7 +35,11 @@ def title_parts(facts, first):
                     continue
                 if head == 'tights' and primary != 'tights' and 'footless' not in selected:
                     continue
-                if head == 'bottoms' and not selected & {'thermal','fleece','plush','knit'}:
+                if 'core_heads' in facts and 'footless' in selected and head in {'trousers','pants','yoga pants','joggers'}:
+                    continue
+                if head == 'thermals' and 'thermal' in selected:
+                    continue
+                if head == 'bottoms' and 'core_heads' not in facts and not selected & {'thermal','fleece','plush','knit'}:
                     continue
                 used = selected | ({'yoga'} if head == 'yoga pants' else set())
                 suffixes = [' for Women'] if first else ['']
@@ -43,7 +51,7 @@ def title_parts(facts, first):
                     suffixes.extend([' for Everyday Wear',' for Winter Layering'])
                 if not first and n == 1 and selected & {'fleece','plush'} and 'thermal' in keys:
                     suffixes.append(' for Winter Layering')
-                if not first and head == primary and n == 1:
+                if not first and (head == primary or 'core_heads' in facts) and n == 1:
                     for key, detail in TITLE_DETAILS.items():
                         if key in keys and key not in used and compatible(used | {key}):
                             yield f'{phrases[0]} {head.title()} with {detail}', used | {key}, head
@@ -64,6 +72,8 @@ TITLE_DETAILS = {
 
 def endings(facts):
     """Only generic wearing contexts can be added without a specific fact."""
+    if 'core_heads' in facts:
+        return alternate_endings(facts)
     main = facts['category'].title()
     result = {main: None, 'Everyday '+main: None, 'Casual '+main: None,
               main+' for Layering': None, main+' for Everyday Wear': None}
@@ -77,6 +87,29 @@ def endings(facts):
         result[display_title(LEXICON[key][0])+' '+main] = key
     for key in sorted(HOLIDAYS.intersection(keys)):
         result[key.title()+' '+main] = key
+    return result
+
+
+def alternate_endings(facts):
+    result = {}
+    keys = set(facts['features'])
+    for head in facts['core_heads']:
+        if head == facts['category']:
+            continue  # The first title tail already owns this head.
+        main = head.title()
+        if head == 'yoga pants':
+            result[main] = 'yoga'
+            continue
+        if head in DESIGNS.values():
+            result[main] = None
+            continue
+        result.update({main: None, 'Everyday '+main: None, main+' for Everyday Wear': None})
+        if head != 'base layers':
+            result[main+' for Layering'] = None
+        if 'thermal' in keys and head != 'thermals':
+            result.update({'Winter '+main: 'thermal', 'Thermal '+main: 'thermal'})
+        for key in sorted(keys & (HOLIDAYS | {'high_waist','fleece','full','skinny','knit','ribbed'})):
+            result[display_title(LEXICON[key][0])+' '+main] = key
     return result
 
 

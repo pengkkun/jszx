@@ -1,18 +1,33 @@
 """Reparse the final text against the evidence on generation, edit and export."""
-from .uk_facts import HOLIDAYS, compatible
+from .uk_facts import HOLIDAYS, REVISION, compatible
+from .uk_heads import TITLE_SEPARATOR, head_of, thermal_overlap, validate_heads
 from .uk_grammar import title_parts, endings, parse_group
 from .title_word_cap import word_cap_issues
 from .policy_v080 import violating_brands
 from .short_pair_v150 import keyword_cluster_conflict
 
 
-def audit(title, highlight, facts):
+def audit(title, highlight, facts, revision=None):
     if not facts.get('category') or not facts.get('features'):
         return ['错误：缺少可核实的识图属性']
     if violating_brands(title+' '+highlight):
         return ['错误：含有禁用品牌']
     issues = word_cap_issues(title) + word_cap_issues(highlight)
-    tails = title.split(', ')
+    current_format = (revision or facts.get('revision')) == REVISION
+    if not current_format and 'core_heads' in facts:
+        facts = {k:v for k,v in facts.items() if k != 'core_heads'}
+    tails = title.split(TITLE_SEPARATOR if current_format else ', ')
+    if current_format:
+        if len(tails) != 2 or ',' in title:
+            return ['错误：标题两段长尾须以空格、短横线、空格连接']
+        if thermal_overlap(title + ' ' + highlight):
+            return ['错误：Thermal 与 Thermals 不能重复使用']
+        if not facts.get('core_heads'):
+            return ['错误：缺少大词分配依据']
+        phrases = tails + highlight.split(', ')
+        problem = validate_heads([head_of(p) for p in phrases], facts['core_heads'])
+        if problem:
+            return ['错误：' + problem]
     if len(tails) != 2:
         return ['错误：标题须有两个完整长尾']
     seen = set()

@@ -39,7 +39,7 @@ def errors(title, bullets, assigned):
         from .uk_facts import REVISIONS
         if assigned.get('writer_rule_version') in REVISIONS:
             from .uk_audit import audit
-            result.extend(audit(title, text, facts))
+            result.extend(audit(title, text, facts, assigned['writer_rule_version']))
     human = assigned.get('human_review') or {}
     if human.get('approved') and human.get('highlight_sha256') != highlight_hash(bullets):
         result.append('错误：亮点与确认版本不一致，请保存并重新确认')

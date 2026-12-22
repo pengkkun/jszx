@@ -3,8 +3,8 @@ import re
 from .llm import AIError
 from .short_pair_v150 import claim_evidence
 
-REVISION = 'v150_uk_joint_2'
-REVISIONS = {'v150_uk_joint_1', REVISION}
+REVISION = 'v150_uk_joint_3'
+REVISIONS = {'v150_uk_joint_1', 'v150_uk_joint_2', REVISION}
 CATEGORIES = {'UK女士保暖裤', 'UK女士紧身裤', 'UK女士连裤袜', 'UK女士保暖长裤'}
 
 # One semantic key per attribute. Variants under a key cannot occupy two slots.
@@ -164,10 +164,13 @@ def facts_for(product, obs):
     if '阔腿' not in claims:
         evidence.pop('wide',None)
     return {'category': obs['category'], 'features': evidence, 'claims': claims, 'revision': REVISION,
+            'named_trousers': bool(re.search(r'长裤|\btrousers\b', name, re.I)),
             'review_notes': notes, 'absent': sorted(absent), 'observation': obs.get('evidence','')}
 
 
 def nouns(facts):
+    if 'core_heads' in facts:
+        return set(facts['core_heads'])
     primary = facts['category']
     allowed = {primary}
     keys = facts['features']
