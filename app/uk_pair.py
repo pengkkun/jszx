@@ -5,7 +5,7 @@ from typing import NamedTuple
 import re
 from functools import lru_cache
 
-from . import pair_contract, uk_head_grades
+from . import uk_head_grades, uk_quality
 from .keywords import normalized
 from .llm import AIError
 from .uk_facts import REVISION, HERO, HOLIDAYS, LEXICON, compatible, facts_for, nouns
@@ -186,6 +186,8 @@ def _title_beam(parts, facts, pool, signals, reserved, *, exhaustive=False):
                 natural -= 2
             if 'thick' in left and len(left) > 1:
                 natural -= 2
+            if 'footless' in left and head == 'leggings' and 'faux_sheer' not in keys:
+                natural -= 2
             if 'footless' in left and left & {'ankle','full'}:
                 natural -= 3
             if 'fleece' in keys and 'thermal' in keys and 'Winter' in title:
@@ -268,18 +270,21 @@ def _choices(facts, title, title_keys, options):
             claims = frozenset(pair) | ({claim} if claim else set())
             if claim in pair or not compatible(title_keys | claims):
                 continue
-            penalty = int('plain' in pair) + int('pull_on' in pair) + 2 * (head == 'legwear')
+            penalty = int('plain' in pair) + int(head == 'legwear')
             # General wearing contexts should not displace a concrete feature.
             penalty += 2 * ('Everyday' in keyword) + (' for Layering' in keyword)
-            if (('footed' in pair and head in {'thermals','base layers'})
-                    or ('footless' in pair and head in {'pants','trousers'})):
+            # Covered toes describe hosiery, not a general layering category.
+            if 'footed' in pair and head in {'thermals', 'base layers'}:
+                continue
+            if 'footless' in pair and head in {'pants','trousers'}:
                 penalty += 3
             for text in _forms(keyword, pair):
-                by_head[head].append(Group(keyword, pair, text, claims, hits, reuse, penalty))
+                cost = penalty + 2 * ('footless' in text and head not in {'tights','leggings'})
+                by_head[head].append(Group(keyword, pair, text, claims, hits, reuse, cost))
     return by_head
 
 
-def _cycles(facts, pool, title, title_keys, options, combos, highlights, *, exhaustive=False):
+def _cycles(facts, pool, title, title_keys, options, combos, highlights, *, exhaustive=False, history=None):
     """Extend or skip each remaining head within the character budget.
 
     Keep competing partial phrases of different lengths and group counts.
@@ -288,11 +293,18 @@ def _cycles(facts, pool, title, title_keys, options, combos, highlights, *, exha
     by_head = _choices(facts, title, title_keys, options)
     required = HOLIDAYS & title_keys
     sourced = {k for k in facts['features'] if any(normalized(w) in pool for w in LEXICON[k])}
+    # Preserve varied options before the final whole-pair comparison.
+    repeated = {}
+    if history and history.starts:
+        repeated = {g.text: history.highlight_penalty(g.text) for values in by_head.values() for g in values}
     # Each state holds its accumulated text, claims, slots and search quality.
     states = [('', frozenset(), (), 0)]
     title_heads = [head_of(t) for t in title.split(TITLE_SEPARATOR)]
     grades = facts.get('head_grades', {})
-    heads = sorted(by_head, key=lambda h: (grades.get(h, {}).get('grade') != 'A', h))
+    # Start with a different same-grade noun when the previous parent
+    # already opened its highlight with that noun. Do not remove options.
+    previous_starts = {head_of(' '.join(words)) for words in history.starts} if history else set()
+    heads = sorted(by_head, key=lambda h: (grades.get(h, {}).get('grade') != 'A', h in previous_starts, h))
     for index, head in enumerate(heads):
         later = heads[index+1:]
         room = sum(2 + max(len(g.text) for g in by_head[h]) for h in later)
@@ -309,11 +321,13 @@ def _cycles(facts, pool, title, title_keys, options, combos, highlights, *, exha
                     continue
                 text = prefix + ', ' + g.text if prefix else g.text.capitalize()
                 if (text.count(' a ') > 3 or text.count(' with ') > 3
-                        or text.lower().count('everyday') > 1 or thermal_overlap(text)):
+                        or text.lower().count('everyday') > 1 or text.count(' for layering') > 1
+                        or thermal_overlap(text)):
                     continue
                 claims = used | g.claims
                 groups = slots + (g,)
                 value = quality + 2*len(g.claims) + g.hits - g.penalty - min(2, g.reuse)
+                value -= repeated.get(g.text, 0)
                 if size + shortest <= 125:
                     buckets[len(groups), size//6, bool(claims & required)].append((text, claims, groups, value))
                 if size < 110 or not required <= claims:
@@ -328,10 +342,6 @@ def _cycles(facts, pool, title, title_keys, options, combos, highlights, *, exha
                     continue
                 hits = sum(s.hits for s in groups) + bool(claims & sourced)
                 penalty = sum(s.penalty for s in groups)
-                penalty += 2 * max(0, text.count(' featuring ') - 1)
-                penalty += 2 * max(0, text.count(' for ') - 1)
-                penalty += max(0, text.count(' with ') - 1)
-                penalty += max(0, text.count(' and ') - 1)
                 extra = dict(search=min(3, hits), natural=-penalty,
                              novelty=max(0, 2-sum(s.reuse for s in groups)),
                              length=2 if size <= 120 else 0)
@@ -380,66 +390,57 @@ def _compose(product, rows, obs, meta, reserved, highlights, backend, facts, *, 
     seen = set()
     pool, signals = _index(rows, facts, parts, seen=seen)
     titles, keywords, combos = reserved
-    winner = None
-    count = 0
     head_sources = _head_sources(pool, signals)
     grades = facts['head_grades'] = uk_head_grades.bottoms(facts, seen, head_sources)
+    selection = uk_quality.Selection(facts, obs, REVISION, titles, highlights)
     strong = {h for h, info in grades.items() if info['grade'] == 'A'}
     available = {h for h, info in grades.items() if info['grade'] != 'C'}
     options = list(_options(facts, pool, keywords, combos, head_sources))
     beam = sorted(_title_beam(parts, facts, pool, signals, titles, exhaustive=exhaustive), reverse=True)
-    confidence = 25 if obs['confidence']=='high' else 20
-    for priority, title, keys, sources, base, strategy in beam:
+    for _, title, keys, sources, base, strategy in beam:
         # Bound each title independently. A lower copy score can still
         # win on distinct families or which names are in the title.
         second = head_of(title.split(TITLE_SEPARATOR)[1])
         free = facts['features'].keys() - keys - HOLIDAYS - {'thermal','yoga'}
         capacity = min(len(available), 2 + len(free))
-        bound = (capacity, second in strong, len(strong), priority[0] + confidence + 7)
-        if winner and bound < winner[0][:4]:
-            continue
-        best = None
-        for text, slots, extra, coverage in _cycles(facts, pool, title, keys, options, combos, highlights, exhaustive=exhaustive):
-            count += 1
-            breakdown = dict(base, facts=confidence)
-            for k,v in extra.items():
-                breakdown[k] = max(0, breakdown[k] + v)
-            used = {facts['category'], second} | {family(head_of(s.keyword)) for s in slots}
-            rank = (len(used), second in strong, len(used & strong),
-                    sum(breakdown.values()), coverage, len(slots), -abs(len(text)-115), title, text)
-            if not best or rank > best[0]:
-                best = rank, breakdown, slots, strategy, sources
-        if not best or (winner and best[0] <= winner[0]):
-            continue
-        rank, breakdown, slots, strategy, sources = best
-        groups = [dict(attributes=[LEXICON[k][1] for k in slot.attrs], keyword=slot.keyword)
-                  for slot in slots]
-        title, text = rank[-2:]
         title = display_title(title)
-        tails = title.split(TITLE_SEPARATOR)
-        notes = [_note(t,s,pool,head_sources) for t,s in zip(tails,sources)]
-        for group in groups:
-            k = group['keyword']
-            notes.append(_note(k,_anchor(k,pool),pool,head_sources))
-        used_heads = [n['core_word'] for n in notes]
-        for note in notes:
-            note['grade'] = grades[family(note['core_word'])]['grade']
-        assigned = dict(core_words=used_heads, writer_rule_version=REVISION, selected_keyword_category=product['selected_keyword_category'],
-                        backend=backend, vision_tags=obs, fact_evidence=facts, source_notes=notes,
-                        vision_facts={'可见细节':dict(value=obs.get('evidence'),confidence=obs['confidence'])},
-                        selected_composition=dict(tails=tails,cycle_groups=groups), score=sum(breakdown.values()),
-                        strategy=strategy+' · '+STRATEGIES[strategy], score_breakdown=breakdown,
-                        candidate_count=len(pool), bank_count=len(rows), pair_count=count,
-                        needs_human_review=False, **meta)
-        if not pair_contract.errors(title,[text],assigned):
-            winner = rank, assigned
-    if winner:
-        rank, assigned = winner
-        assigned['pair_count'] = count
-        heads = assigned['core_words']
-        if len(set(map(family, heads))) < len(heads):
-            assigned['needs_human_review'] = True
-            facts['review_notes'].append('独立大词无法组成合规文案，已使用词库中已有的单复数各一次')
-        return dict(result=dict(title=display_title(rank[-2]), highlight=rank[-1], issues=[],
-                                mechanical_pass=True), assigned=assigned), len(pool)
-    return None, len(pool)
+        base = dict(base, novelty=max(4, base['novelty'] - selection.history.title_penalty(title)))
+        # No highlight can add more than 3 search, 2 novelty and 2 length points.
+        ceiling = sum(base.values()) + selection.confidence + 10 + 7 + max(0, -base['natural'])
+        bound = (capacity, 0, second in strong, len(strong), ceiling)
+        if not selection.competitive(bound):
+            continue
+        for text, slots, extra, coverage in _cycles(facts, pool, title, keys, options, combos, highlights, exhaustive=exhaustive, history=selection.history):
+            breakdown = dict(base)
+            for k, v in extra.items():
+                breakdown[k] += v
+            used = {facts['category'], second} | {family(head_of(s.keyword)) for s in slots}
+            priority = (len(used), 0, second in strong, len(used & strong))
+            selection.offer(priority, title, text, breakdown,
+                            (coverage, len(slots), -abs(len(text)-115)), (slots, strategy, sources))
+    if not selection.choices:
+        return None, len(pool)
+    best = selection.choices[0]
+    slots, strategy, sources = best.payload
+    groups = [dict(attributes=[LEXICON[k][1] for k in slot.attrs], keyword=slot.keyword, text=fragment)
+              for slot, fragment in zip(slots, best.highlight.split(', '))]
+    tails = best.title.split(TITLE_SEPARATOR)
+    notes = [_note(t, s, pool, head_sources) for t,s in zip(tails, sources)]
+    for group in groups:
+        k = group['keyword']
+        notes.append(_note(k, _anchor(k, pool), pool, head_sources))
+    used_heads = [n['core_word'] for n in notes]
+    for note in notes:
+        note['grade'] = grades[family(note['core_word'])]['grade']
+    inflected = len(set(map(family, used_heads))) < len(used_heads)
+    if inflected:
+        facts['review_notes'].append('独立大词无法组成合规文案，已使用词库中已有的单复数各一次')
+    assigned = dict(core_words=used_heads, writer_rule_version=REVISION, selected_keyword_category=product['selected_keyword_category'],
+                    backend=backend, vision_tags=obs, fact_evidence=facts, source_notes=notes,
+                    vision_facts={'可见细节':dict(value=obs.get('evidence'),confidence=obs['confidence'])},
+                    selected_composition=dict(tails=tails,cycle_groups=groups),
+                    strategy=strategy+' · '+STRATEGIES[strategy],
+                    candidate_count=len(pool), bank_count=len(rows),
+                    needs_human_review=inflected, **selection.result(), **meta)
+    return dict(result=dict(title=best.title, highlight=best.highlight, issues=[],
+                            mechanical_pass=True), assigned=assigned), len(pool)

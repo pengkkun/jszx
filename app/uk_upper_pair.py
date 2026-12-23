@@ -4,7 +4,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from itertools import combinations, product
 
-from . import pair_contract, uk_head_grades
+from . import pair_contract, uk_head_grades, uk_quality
 from .keywords import normalized
 from .llm import AIError
 from .policy_v080 import violating_brands
@@ -435,65 +435,58 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     facts = facts_for(product, obs)
     matched = match_heads(rows, facts)
     prior_titles, prior_keywords, prior_combos = reserved
-    winner = None
-    count = 0
-    prior_endings = {' '.join(h.split()[-7:]) for h in highlights}
+    selection = uk_quality.Selection(facts, obs, REVISION, prior_titles, highlights)
     expanded = {h for h, source in facts['head_sources'].items() if source.get('derivation')}
     strong = {h for h, info in facts['head_grades'].items() if info['grade'] == 'A'}
     options = sorted(titles(facts, prior_titles), key=lambda t: -t[0])
     for value, title, used, rest, plural in options:
         available = facts['features'].keys() - used - {'winter', 'denim'}
         capacity = min(len(rest), len(available))
-        # Compare optimistic bounds in the same order as the final rank.
-        # When every remaining noun fits, its derived terms are unavoidable.
         direct = len(set(rest) - expanded)
-        second_strong = head_of(title.split(TITLE_SEPARATOR)[1]) in strong
+        first, second = map(head_of, title.split(TITLE_SEPARATOR))
+        title_search = 12 + sum(min(5, facts['head_sources'][h]['weight']) for h in (first, second))
+        distinctive = min(20, 8 + 6 * len(used & DISTINCTIVE))
+        novelty = 10 - selection.history.title_penalty(title)
+        natural = 15 - 2 * (title.count(' with ') > 1) - 2 * (len(used) > 3)
+        # A possible third option must survive pruning, even after a winner exists.
+        best_score = selection.confidence + 10 + title_search + 3 + distinctive + novelty + natural + 5
         bound = (
-            capacity,
+            capacity + 2 - int(plural),
             min(0, direct - capacity),
-            second_strong,
+            second in strong,
             min(capacity, len(strong.intersection(rest))),
-            value + 3,
+            best_score,
         )
-        if winner and bound < winner[0][:5]:
+        if not selection.competitive(bound):
             continue
         for text, slots in groups_for(rest, available, highlights):
-            count += 1
+            heads = [s[0] for s in slots]
             terms = [s[1] for s in slots]
-            novelty = int(frozenset(map(normalized, terms)) not in prior_combos) + int(
-                not prior_keywords.intersection(terms)
+            priority = (
+                len(set([first, second, *heads])),
+                -sum(h in expanded for h in heads),
+                second in strong,
+                sum(h in strong for h in heads),
             )
-            quality = 1 + novelty - 4 * (len(text) > 120)
-            repeated = sum(
-                max(0, text.casefold().count(w) - 1)
-                for w in ('button', 'ribbed', 'ribbing', ' with ', ' featuring ')
+            repeat = int(frozenset(map(normalized, terms)) in prior_combos) + int(
+                bool(prior_keywords.intersection(terms))
             )
-            rank = (
-                len(slots),
-                -sum(head in expanded for head, _, _ in slots),
-                second_strong,
-                sum(head in strong for head, _, _ in slots),
-                value
-                + quality
-                - 2 * repeated
-                - text.count(' pairing ')
-                - 4 * (' '.join(normalized(text).split()[-7:]) in prior_endings),
-                -repeated,
-                text.startswith('This '),
-                -text.count(' pairing '),
-                -abs(len(text) - 115),
-                text,
-            )
-            if winner and rank <= winner[0]:
-                continue
-            if word_cap_issues(title) or violating_brands(title + ' ' + text):
-                continue
-            winner = rank, title, text, slots, plural, novelty, used
-    if not winner:
+            redundant = sum(max(0, text.casefold().count(w) - 1) for w in ('button', 'ribbed', 'ribbing'))
+            scores = {
+                'search': title_search + min(3, sum(h not in expanded for h in heads)),
+                'distinctive': distinctive,
+                'natural': natural - 2 * redundant,
+                'novelty': novelty - 2 * repeat,
+            }
+            selection.offer(priority, title, text, scores,
+                            (value, text.startswith('This '), -abs(len(text) - 115)), (slots, plural))
+    if not selection.choices:
         raise AIError(
             f'需复核，已匹配大词 {" / ".join(facts["core_heads"])}，{len(facts["features"])} 项属性不足以组成合规且不重复的标题和亮点'
         )
-    _, title, text, slots, plural, novelty, used = winner
+    best = selection.choices[0]
+    title, text = best.title, best.highlight
+    slots, plural = best.payload
     tails = title.split(TITLE_SEPARATOR)
     notes = []
     for i, part in enumerate(tails + [s[1] for s in slots]):
@@ -517,14 +510,6 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     if plural:
         facts['review_notes'].append('只有两个独立大词，已使用词库单独收录的单复数各一次，请复核')
     groups = [{'keyword': part, 'text': part, 'attributes': sorted(keys)} for h, part, keys in slots]
-    scores = {
-        'facts': 25 if obs['confidence'] == 'high' else 20,
-        'search': min(25, 15 + sum(facts['head_sources'][head_of(p)]['weight'] for p in tails)),
-        'coverage': 15 * len({head_of(n['phrase']) for n in notes}) // len(facts['core_heads']),
-        'distinctive': min(20, 10 * len(used & DISTINCTIVE)),
-        'novelty': 5 * novelty,
-        'length': 5 if len(text) <= 120 else 3,
-    }
     assigned = dict(
         core_words=[n['core_word'] for n in notes],
         writer_rule_version=REVISION,
@@ -535,12 +520,10 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         source_notes=notes,
         vision_facts={'可见细节': {'value': obs['evidence'], 'confidence': obs['confidence']}},
         selected_composition={'tails': tails, 'cycle_groups': groups},
-        score=sum(scores.values()),
         strategy='上装 · 优先覆盖不同大词',
-        score_breakdown=scores,
+        **selection.result(),
         candidate_count=matched,
         bank_count=len(rows),
-        pair_count=count,
         needs_human_review=bool(facts['review_notes']),
         **meta,
     )

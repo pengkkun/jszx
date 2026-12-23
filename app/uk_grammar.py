@@ -159,10 +159,33 @@ BY_DESCRIPTION = {v: k for k, v in DESCRIPTIONS.items()}
 BY_MODIFIER = {v: k for k, v in MODIFIERS.items()}
 
 
+# Extra surface forms name only the recorded properties. Retain their
+# inverse so a manual change must still pass the same evidence checks.
+DETAIL_ENDINGS = {
+    ('skinny',): 'cut for a close fit',
+    ('ankle',): 'cut to ankle length',
+    ('smooth',): 'with a smooth finish',
+    ('pull_on',): 'in a pull-on style',
+    ('high_waist',): 'cut high at the waist',
+    ('logo_patch',): 'finished with a decorative patch',
+    ('footless', 'pull_on'): 'with a pull-on design that leaves the feet uncovered',
+    ('high_waist', 'pull_on'): 'cut high at the waist with a pull-on design',
+    ('footless', 'plain'): 'with a plain finish and a cut that leaves the feet uncovered',
+    ('skinny', 'smooth'): 'cut for a close fit with a smooth outer finish',
+    ('pull_on', 'wide_band'): 'in a pull-on style with a wide waistband',
+    ('pull_on', 'skinny'): 'in a close-fitting pull-on design',
+    ('plain', 'pull_on'): 'in a plain pull-on design',
+    ('pull_on', 'smooth'): 'in a smooth pull-on design',
+}
+
+
 def group_forms(keyword, x, y=None):
     """Return a short menu of natural forms with the same two facts and search intent."""
     head, sep, context = keyword.lower().partition(' for ')
     suffix = sep + context
+    attrs = (x,) if y is None else tuple(sorted((x, y)))
+    if head == head_of(head) and attrs in DETAIL_ENDINGS and (not suffix or attrs == ('pull_on',)):
+        yield head + ' ' + DETAIL_ENDINGS[attrs] + suffix
     if y is None:
         # The short form is unambiguous only for an unmodified garment head.
         if head == head_of(head) or head in DESIGNS.values() or head == 'yoga pants':
@@ -182,6 +205,12 @@ def group_forms(keyword, x, y=None):
 def parse_group(text):
     """Recover keyword and semantic IDs, including the original on-form for saved drafts."""
     raw = text.lower()
+    for attrs, ending in DETAIL_ENDINGS.items():
+        head, found, suffix = raw.partition(' ' + ending)
+        if found and head and head == head_of(head) and (not suffix or suffix.startswith(' for ')):
+            kw = head + suffix
+            if raw in group_forms(kw, *attrs):
+                return kw, list(attrs)
     if ' on ' in raw:
         desc, _, kw = raw.rpartition(' on ')
         return kw, [LEGACY_ATTRS.get(v) for v in desc.split(' and ')]

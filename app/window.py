@@ -1577,10 +1577,15 @@ class MainWindow(QMainWindow):
                 status = '复用缓存' if assign.get('cache_hit') else '新识图'
                 texts.append(f"{status} · {assign.get('image_sku')} · {assign.get('image_count')} 张图")
                 texts.append(f"词库 {assign['bank_count']} 行，匹配 {assign['candidate_count']} 词，比较 {assign['pair_count']} 组")
-                texts.append(f"本地策略 {assign['strategy']} · {assign['score']} / 100")
-                labels = dict(facts='事实', search='搜索匹配', distinctive='核心卖点', natural='自然度',
-                              coverage='覆盖', novelty='差异', length='长度')
-                texts.append(' / '.join(f'{labels.get(k,k)} {v}' for k,v in assign['score_breakdown'].items()))
+                if assign.get('quality_review'):
+                    from .uk_quality import review_lines
+                    texts.append('本地策略　'+assign['strategy'])
+                    texts.extend(review_lines(assign))
+                else:
+                    texts.append(f"本地策略 {assign['strategy']} · {assign['score']} / 100")
+                    labels = dict(facts='事实', search='搜索匹配', distinctive='核心卖点', natural='自然度',
+                                  coverage='覆盖', novelty='差异', length='长度')
+                    texts.append(' / '.join(f'{labels.get(k,k)} {v}' for k,v in assign['score_breakdown'].items()))
                 texts.extend(assign['fact_evidence'].get('review_notes', []))
                 for k,v in assign['fact_evidence']['features'].items():
                     texts.append(f'{k} · {v}')

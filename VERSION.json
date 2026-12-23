@@ -1,7 +1,7 @@
 {
-  "release_version": "0.10.50",
-  "release_display": "v0.10.50",
-  "edition": "UK 识图后按单款分级并分配标题与亮点大词",
+  "release_version": "0.10.51",
+  "release_display": "v0.10.51",
+  "edition": "UK 短标题与亮点整套评分、跨款去重与备选复核",
   "entry_script": "PyCharm_直接运行.py",
   "version_check_script": "PyCharm_检查当前版本.py",
   "title_min": 180,
