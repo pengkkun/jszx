@@ -18,6 +18,7 @@ SEEDS = {
         '上衣': ('oberteile damen', 'sweatshirt damen'),
         '外套': ('jacken damen', 'mantel damen'),
         '鞋子': ('schuhe damen', 'stiefel damen'),
+        '男士运动鞋': ('sneaker herren', 'slip on sneaker herren'),
         '家居服': ('schlafanzug damen', 'nachtwäsche damen'),
     },
     'FR': {
@@ -59,8 +60,10 @@ def bank_category(category, fallback='en_GB'):
         country = LOCALES.get(fallback)
     if country not in SEEDS:
         raise ValueError('西柚暂未配置该站点')
+    if country == 'DE' and text == '男士运动鞋':
+        return 'DE男士运动鞋'
     if re.search(r'男士|男装|儿童|童装|女童|男童|\b(?:mens?|boys?|girls?|kids?)\b', text, re.I):
-        raise ValueError('西柚当前仅配置女装找词')
+        raise ValueError('西柚当前仅配置女装和德国男士运动鞋找词')
     for major, pattern in MAJORS.items():
         if re.search(pattern, text, re.I):
             return country + major
@@ -94,6 +97,14 @@ def bucket(phrase, country, major):
     from . import xiyou_system as xs
     p = phrase.casefold()
     words = set(re.findall(r'\w+', p))
+    if (country, major) == ('DE', '男士运动鞋'):
+        from .de_search import parse_query
+        if (len(p) > 80 or not re.fullmatch(r'[a-zäöüß -]+', p)
+                or any(b in p for b in (*xk.BRAND_PHRASES, *xs.KV_BLOCK_BRANDS))
+                or words & {'damen', 'frauen', 'kinder', 'jungen', 'mädchen', 'baby', 'junge', 'unisex'}
+                or not parse_query(p)):
+            return None
+        return 'longtail' if len(p.split()) >= 4 else 'keyword'
     if (len(p) > 80 or len(p) < 5 or xk._CJK_RE.search(p) or xk._NON_WORD_RE.search(p)
             or any(b in p for b in (*xk.BRAND_PHRASES, *xs.KV_BLOCK_BRANDS))
             or words & (set('men mens man boys boy girls girl kids kid baby toddler children maternity'.split())

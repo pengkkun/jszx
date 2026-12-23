@@ -96,7 +96,11 @@ def inspect_bank(window):
     country, major = QComboBox(), QComboBox()
     for cc in SEEDS:
         country.addItem(f"{COUNTRIES[cc]['zh']} ({cc})", cc)
-    major.addItems(list(SEEDS['UK']))
+    def fill_categories():
+        major.clear()
+        major.addItems(list(SEEDS[country.currentData()]))
+    country.currentIndexChanged.connect(fill_categories)
+    fill_categories()
     row.addWidget(country)
     row.addWidget(major)
     layout.addLayout(row)

@@ -420,14 +420,24 @@ def audit(title, text, facts):
     if not all(map(precise_tail, tails)):
         return ['错误：标题每段长尾至少四个词']
     pool = facts.get('core_heads', [])
-    if len(tails) != 2 or not pool or not facts.get('features'):
+    if len(tails) not in (1, 2) or not pool or not facts.get('features'):
         return ['错误：缺少德语双长尾或商品依据']
     used = set()
     seen = set()
     title_keys = set()
     clauses = text.split(', ')
     sentence = text.startswith('Diese ')
-    for i, part in enumerate(tails + clauses):
+    if len(tails) == 1:
+        from .de_search import resolve
+        match = resolve(title, facts)
+        if not match or match[0] not in pool or match[0] not in facts.get('head_sources', {}):
+            return ['错误：标题必须匹配已核实的搜索词及商品属性']
+        first, keys = match
+        used.update(_keys(first, keys))
+        title_keys.update([*keys, IMPLIED.get(first)])
+        seen.add(first)
+        tails = []
+    for i, part in enumerate(tails + clauses, start=2 - len(tails)):
         head = head_of(part)
         if head not in pool or head in seen or head not in facts.get('head_sources', {}):
             return ['错误：德语大词重复、与鞋型不符或没有词库来源']
@@ -485,7 +495,7 @@ def _combine(chosen, choices, used):
     yield from visit(0, '', used, [])
 
 
-def _highlights(remaining, features, used, reserved):
+def _highlights(remaining, features, used, reserved, limit=4):
     """Bound the number of variants per noun set, after excluding duplicates."""
     from itertools import combinations, islice
     from .keywords import normalized
@@ -496,7 +506,7 @@ def _highlights(remaining, features, used, reserved):
             fits = ((t, groups) for t, groups in fits if normalized(t) not in reserved)
         yield from islice(fits, 48)
 
-    for count in range(len(remaining), 0, -1):
+    for count in range(min(limit, len(remaining)), 0, -1):
         found = False
         for chosen in combinations(remaining, count):
             implicit = {IMPLIED[h] for h in chosen if h in IMPLIED}
@@ -539,7 +549,11 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         raise AIError('需复核，只有普通外观细节，缺少可用于标题的核心卖点')
     prior = {normalized(t) + ' ' for t in titles}
     openings = {tuple(normalized(t).split()[:3]) for t in titles}
-    for first in primary:
+    from . import de_search
+    facts['search_anchors'] = de_search.anchors(rows, facts, product.get('search_reference', ''))
+    de_search.offer(contest, facts, titles, highlights)
+    # The older two-noun layout remains a last resort for sparse banks.
+    for first in ([] if contest.choices else primary):
         for left, left_attrs in _title_forms(first, ranked, True):
             for second in pool:
                 if second == first or second == 'Schuhe':
@@ -596,12 +610,12 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
                                 -sum(t.count(' und ') for _, t, _ in slots),
                                 sum(len(a) for _, _, a in slots),
                             ),
-                            (heads, slots),
+                            (heads, slots, [left, right], None),
                         )
     if not contest.choices:
         raise AIError('需复核，没有同时满足首要卖点、每段至少四词、长度和大词去重的德语组合')
     best = contest.choices[0]
-    heads, slots = best.payload
+    heads, slots, tails, query = best.payload
     notes = [
         {
             'phrase': h,
@@ -610,6 +624,9 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         }
         for h in heads
     ]
+    if query:
+        notes.insert(0, dict(phrase=query['phrase'], sources=query['sources'],
+                             operation='完整长尾命中' if precise_tail(query['phrase']) else '词库短语加属性扩展'))
     for key in selling:
         for hit in ranked[key]['keywords'][:1]:
             notes.append(dict(phrase=hit['phrase'], operation='核心卖点词库匹配：' + key,
@@ -618,7 +635,8 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         writer_rule_version=REVISION,
         selected_keyword_category=CATEGORY,
         backend=backend,
-        strategy='德国男鞋先匹配首要卖点，两段各至少四词，再比较独立大词与自然度',
+        strategy=notes[0]['operation'] if query else '未找到合规搜索词组合，使用德语双大词句式',
+        search_query=query,
         vision_tags=obs,
         fact_evidence=facts,
         core_words=heads,
@@ -626,7 +644,7 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         bank_count=len(rows),
         candidate_count=len(pool),
         selected_composition={
-            'tails': best.title.split(' - '),
+            'tails': tails,
             'cycle_groups': [{'keyword': h, 'text': t, 'attributes': list(keys)} for h, t, keys in slots],
         },
         **contest.result(),

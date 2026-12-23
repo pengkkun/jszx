@@ -148,3 +148,28 @@ def test_reject_unverified_features_and_unsafe_sources():
 def test_unsupported_categories_are_flagged(name):
     with pytest.raises(AIError):
         de.check_name({'name': name})
+
+
+def test_search_queries_require_complete_safe_modifiers():
+    from app.de_search import parse_query
+    from app.xiyou_catalog import bank_category, bucket, seeds_for
+
+    assert bank_category(de.CATEGORY) == de.CATEGORY
+    assert set(seeds_for(de.CATEGORY)) == {'sneaker herren', 'slip on sneaker herren'}
+    assert bucket('slip on sneaker herren', 'DE', '男士运动鞋') == 'longtail'
+    assert bucket('slip on sneaker herren', 'DE', '鞋子') is None
+    assert parse_query('Slip On Sneaker Herren') == ('Sneaker', ['slip'])
+    for phrase in ('Brand Sneaker Herren', 'Sneaker Herren 42', 'Sneaker Damen Low Top',
+                   'Sneaker Herren Wasserdicht', 'On Sneaker Herren', 'Sneaker - Herren'):
+        assert parse_query(phrase) is None
+
+
+def test_search_query_is_not_product_evidence():
+    from app.de_search import anchors
+
+    rows = [{'phrase': p} for p in ('Slip On Sneaker Herren', 'Low Top Sneaker Herren')]
+    facts = {'features': {'laces': 'Schnürung', 'low': 'niedrigem Schaft'},
+             'head_grades': {'Sneaker': {'grade': 'S'}}, 'core_heads': ['Sneaker']}
+    hits = anchors(rows, facts, 'Slip On Sneaker Herren Mesh')
+    assert [q['phrase'] for q in hits] == ['Low Top Sneaker Herren']
+    assert not hits[0]['reference']

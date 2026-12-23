@@ -188,6 +188,14 @@ def import_products(path, config_path=None):
             # Preserve original SKU groups; no title-table data may become verified facts automatically.
             if any(re.fullmatch(r'(?i)\s*(?:S3图片链接|代理链接)\s*\d+\s*',str(v or '')) for v in head):
                 props['title_sheet_import']='1'
+                # Unlabelled German parent-title column immediately after the product name.
+                # Keep as a local ranking hint, never a product or vision claim.
+                col = mp.get('name')
+                if (isinstance(col, int) and col + 1 < len(head) and not head[col + 1]
+                        and 'Eltern' in row[:col]):
+                    sample = _value(row, col + 1)
+                    if re.search(r'(?i)\bherren\b', sample) and 30 <= len(sample) <= 100:
+                        props['原德语标题'] = sample
             product={'sku':sku,'parent_sku':get('parent_sku'),'name':get('name'),
                      'original_title':get('name'),'brand':get('brand'),'category':get('category'),
                      'description':get('description'),'source_url':get('source_url'),

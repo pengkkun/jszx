@@ -610,6 +610,12 @@ def kv_bank_rows(store, category: str) -> list[dict]:
             norm = normalized(phrase)
             # Derive tags on read, including for unexpired KV packages from older hosts.
             tags = {}
+            if (cc, base) == ('DE', '男士运动鞋'):
+                # Filter older packages as well. Never import a brand fragment.
+                from .de_search import parse_query
+                if not parse_query(phrase):
+                    continue
+                tags['xiyou_position'] = position
             if (cc, base) == ('UK', '裤子'):
                 heads = set(norm.split()) & {'leggings', 'trousers', 'tights', 'joggers'}
                 tags['xiyou_subcategory'] = next(iter(heads)) if len(heads) == 1 else 'general'

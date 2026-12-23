@@ -298,6 +298,16 @@ def review_lines(assigned):
         ' / '.join(f'{LABELS[k]} {assigned["score_breakdown"][k]}/{cap}' for k, cap in CAPS.items()),
         '选稿依据　' + explanation(review),
     ]
+    query = assigned.get('search_query')
+    if query:
+        lines.append(f"{assigned['strategy']}　{query['phrase']}")
+        anchors = (assigned.get('fact_evidence') or {}).get('search_anchors', [])
+        available = [a['phrase'] for a in anchors if pair_contract.precise_tail(a['phrase'])]
+        lines.append(f'通过商品证据筛选的四词以上搜索词　{len(available)} 条')
+        if query.get('reference'):
+            lines.append('与本款自建标题开头一致')
+        if query.get('position'):
+            lines.append(f"西柚同类词库顺序　{query['position']}（非搜索量）")
     facts = assigned.get('fact_evidence') or {}
     for i, key in enumerate(facts.get('selling_points', ()), 1):
         grade = facts['attribute_grades'][key]

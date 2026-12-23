@@ -208,6 +208,8 @@ class GenerateWorker(QThread):
                     if cat == de_shoes.CATEGORY:
                         from .de_shoes import compose, source_heads
                         de_shoes.check_name(group)
+                        parent = next((m for m in members if m['sku'] == sku), {})
+                        group['search_reference'] = (parent.get('attributes') or {}).get('原德语标题', '')
                         if len(source_heads(scoped_bank)) < 3:
                             return '失败','没有足够的德语鞋类大词，未调用识图'
                     elif cat in uk_upper.CATEGORIES:
