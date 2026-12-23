@@ -1,10 +1,12 @@
+> 0.10.50 在 UK 短标题组装前按本款已核实事实和可用词源分级。uk_head_grades.py 生成 fact_evidence.head_grades，uk_upper_pair.py 与 uk_pair.py 比较整套文案的不同词根数量与分级，source_notes 保留原稿词级。审核与导出从实际文案解析词根，历史草稿没有分级字段时沿用旧校验。回归用例见 tests/test_uk_head_grades.py。
+
 > 0.10.49 的英文导入入口为 keyword_library_v102.read_upload。Store 在导入和数据库升级时维护 keyword_analysis，keyword_decisions 按本地英文词根存放建议与确认结果。keyword_review.IndexDialog 展示选定源词库，批量生成前 keyword_index.apply_to_bank 仅在受支持的 UK 短标题流程中使用人工确认的标准词映射。导入不发起网络请求，不给单品定级。测试见 tests/test_keyword_index.py。
 
 > 当前补充说明见 [西柚词库使用说明](docs/西柚词库使用说明.md)。桌面端已接入独立 xiyou.db，批次合并在 GenerateWorker._batch_bank。UK 女士裤装、上衣及外套在 uk_vision.observe 中调用视觉模型。上装由 uk_upper.py 解析可见特征并匹配词库大词，uk_upper_pair.py 负责本地组合以及编辑和导出的复核。其他 v150 类目沿用 prepare_tags。在分配锁内读取已保存的同类目草稿去重。短标题审核与导出共同使用 app/pair_contract.py。下文的旧接口和待办以实际代码为准。
 
 # JSZX 无敌标题王 · AI 交接与项目全景说明
 
-> 最后更新：2026-12-23　对应版本：`app/__init__.py` = **0.10.49**
+> 最后更新：2026-12-23　对应版本：`app/__init__.py` = **0.10.50**
 > 本文档面向任何接手本仓库的 AI / 开发者，目标是不依赖历史对话也能理解项目、找到真正生效的代码、按既定规则修改并验证。
 > 规则类结论以**当前代码常量与用户最新口头确认为准**；历史 `README_v*.md` 只记录演进过程，部分长度/结构口径已被 v150 取代，不要直接照搬旧 README 的数字。
 

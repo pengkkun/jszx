@@ -5,7 +5,7 @@ from typing import NamedTuple
 import re
 from functools import lru_cache
 
-from . import pair_contract
+from . import pair_contract, uk_head_grades
 from .keywords import normalized
 from .llm import AIError
 from .uk_facts import REVISION, HERO, HOLIDAYS, LEXICON, compatible, facts_for, nouns
@@ -16,7 +16,7 @@ from .short_pair_v150 import keyword_cluster_conflict
 STRATEGIES = {'A': '双长尾原词', 'B': '属性增强', 'C': '双核心组合', 'D': '款式或用途优先'}
 
 
-def _index(rows, facts, parts):
+def _index(rows, facts, parts, *, seen=None):
     """Match complete safe phrases only. Never salvage a substring of a rejected row."""
     heads = nouns(facts)
     allowed = set(heads)
@@ -39,6 +39,8 @@ def _index(rows, facts, parts):
     signals = defaultdict(int)
     for row in rows:
         raw = str(row.get('matched_alias') or row.get('phrase') or '').strip().casefold()
+        if seen is not None and row.get('kind') != 'attribute' and (root := head_of(raw)):
+            seen.add(family(root))
         if not re.fullmatch(r'[a-z -]+', raw):
             continue
         term = ' '.join(raw.replace('-', ' ').split()).removesuffix(' uk')
@@ -289,7 +291,8 @@ def _cycles(facts, pool, title, title_keys, options, combos, highlights, *, exha
     # Each state holds its accumulated text, claims, slots and search quality.
     states = [('', frozenset(), (), 0)]
     title_heads = [head_of(t) for t in title.split(TITLE_SEPARATOR)]
-    heads = sorted(by_head)
+    grades = facts.get('head_grades', {})
+    heads = sorted(by_head, key=lambda h: (grades.get(h, {}).get('grade') != 'A', h))
     for index, head in enumerate(heads):
         later = heads[index+1:]
         room = sum(2 + max(len(g.text) for g in by_head[h]) for h in later)
@@ -374,25 +377,36 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
 
 def _compose(product, rows, obs, meta, reserved, highlights, backend, facts, *, exhaustive):
     parts = [list(title_parts(facts, first)) for first in (True,False)]
-    pool, signals = _index(rows, facts, parts)
+    seen = set()
+    pool, signals = _index(rows, facts, parts, seen=seen)
     titles, keywords, combos = reserved
     winner = None
     count = 0
     head_sources = _head_sources(pool, signals)
+    grades = facts['head_grades'] = uk_head_grades.bottoms(facts, seen, head_sources)
+    strong = {h for h, info in grades.items() if info['grade'] == 'A'}
+    available = {h for h, info in grades.items() if info['grade'] != 'C'}
     options = list(_options(facts, pool, keywords, combos, head_sources))
     beam = sorted(_title_beam(parts, facts, pool, signals, titles, exhaustive=exhaustive), reverse=True)
     confidence = 25 if obs['confidence']=='high' else 20
     for priority, title, keys, sources, base, strategy in beam:
-        # No remaining highlight can add more than 3 search + 2 novelty + 2 length.
-        if winner and priority[0] + confidence + 7 < winner[0][0]:
-            break
+        # Bound each title independently. A lower copy score can still
+        # win on distinct families or which names are in the title.
+        second = head_of(title.split(TITLE_SEPARATOR)[1])
+        free = facts['features'].keys() - keys - HOLIDAYS - {'thermal','yoga'}
+        capacity = min(len(available), 2 + len(free))
+        bound = (capacity, second in strong, len(strong), priority[0] + confidence + 7)
+        if winner and bound < winner[0][:4]:
+            continue
         best = None
         for text, slots, extra, coverage in _cycles(facts, pool, title, keys, options, combos, highlights, exhaustive=exhaustive):
             count += 1
             breakdown = dict(base, facts=confidence)
             for k,v in extra.items():
                 breakdown[k] = max(0, breakdown[k] + v)
-            rank = (sum(breakdown.values()), coverage, len(slots), -abs(len(text)-115), title, text)
+            used = {facts['category'], second} | {family(head_of(s.keyword)) for s in slots}
+            rank = (len(used), second in strong, len(used & strong),
+                    sum(breakdown.values()), coverage, len(slots), -abs(len(text)-115), title, text)
             if not best or rank > best[0]:
                 best = rank, breakdown, slots, strategy, sources
         if not best or (winner and best[0] <= winner[0]):
@@ -408,10 +422,12 @@ def _compose(product, rows, obs, meta, reserved, highlights, backend, facts, *, 
             k = group['keyword']
             notes.append(_note(k,_anchor(k,pool),pool,head_sources))
         used_heads = [n['core_word'] for n in notes]
+        for note in notes:
+            note['grade'] = grades[family(note['core_word'])]['grade']
         assigned = dict(core_words=used_heads, writer_rule_version=REVISION, selected_keyword_category=product['selected_keyword_category'],
                         backend=backend, vision_tags=obs, fact_evidence=facts, source_notes=notes,
                         vision_facts={'可见细节':dict(value=obs.get('evidence'),confidence=obs['confidence'])},
-                        selected_composition=dict(tails=tails,cycle_groups=groups), score=rank[0],
+                        selected_composition=dict(tails=tails,cycle_groups=groups), score=sum(breakdown.values()),
                         strategy=strategy+' · '+STRATEGIES[strategy], score_breakdown=breakdown,
                         candidate_count=len(pool), bank_count=len(rows), pair_count=count,
                         needs_human_review=False, **meta)
@@ -422,6 +438,7 @@ def _compose(product, rows, obs, meta, reserved, highlights, backend, facts, *, 
         assigned['pair_count'] = count
         heads = assigned['core_words']
         if len(set(map(family, heads))) < len(heads):
+            assigned['needs_human_review'] = True
             facts['review_notes'].append('独立大词无法组成合规文案，已使用词库中已有的单复数各一次')
         return dict(result=dict(title=display_title(rank[-2]), highlight=rank[-1], issues=[],
                                 mechanical_pass=True), assigned=assigned), len(pool)

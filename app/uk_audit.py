@@ -1,4 +1,5 @@
 """Reparse the final text against the evidence on generation, edit and export."""
+from .uk_head_grades import check_used
 from .uk_facts import FIXED_HEADS_REVISION, HOLIDAYS, REVISION, compatible
 from .uk_heads import TITLE_SEPARATOR, head_of, thermal_overlap, validate_heads
 from .uk_grammar import title_parts, endings, parse_group, has_title_connector
@@ -31,9 +32,12 @@ def audit(title, highlight, facts, revision=None):
         phrases = tails + highlight.split(', ')
         if not dynamic and len(phrases) != 4:
             return ['错误：旧版亮点须有两组']
-        problem = validate_heads([head_of(p) for p in phrases], facts['core_heads'])
+        heads = [head_of(p) for p in phrases]
+        problem = validate_heads(heads, facts['core_heads'])
         if problem:
             return ['错误：' + problem]
+        if dynamic:
+            issues.extend(check_used(facts, heads))
     if len(tails) != 2:
         return ['错误：标题须有两个完整长尾']
     seen = set()

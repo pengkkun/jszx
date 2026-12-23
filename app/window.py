@@ -1561,6 +1561,8 @@ class MainWindow(QMainWindow):
                     heads = assign['core_words']
                 if len(heads) >= 3 and all(heads):
                     texts.append(f'标题大词：{heads[0]} / {heads[1]}　亮点大词（{len(heads)-2} 组）：' + ' / '.join(heads[2:]))
+                from .uk_head_grades import grade_lines
+                texts.extend(grade_lines((assign.get('fact_evidence') or {}).get('head_grades'), heads))
             for i,t in enumerate(sel.get('tails') or [],1):
                 if t:texts.append(f'长尾{i}：{t}')
             for i,g in enumerate(sel.get('cycle_groups') or [],1):

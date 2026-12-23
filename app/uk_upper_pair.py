@@ -4,7 +4,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from itertools import combinations, product
 
-from . import pair_contract
+from . import pair_contract, uk_head_grades
 from .keywords import normalized
 from .llm import AIError
 from .policy_v080 import violating_brands
@@ -406,6 +406,8 @@ def audit(title, text, facts):
     )
     if not plan or len(set(heads[2:])) != len(heads[2:]) or not all(heads):
         return ['错误：上装大词不匹配、重复或缺少词库来源']
+    if issues := uk_head_grades.check_used(facts, heads):
+        return issues
     used = set()
     for i, (part, head) in enumerate(zip(parts, heads)):
         options = (
@@ -437,6 +439,7 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     count = 0
     prior_endings = {' '.join(h.split()[-7:]) for h in highlights}
     expanded = {h for h, source in facts['head_sources'].items() if source.get('derivation')}
+    strong = {h for h, info in facts['head_grades'].items() if info['grade'] == 'A'}
     options = sorted(titles(facts, prior_titles), key=lambda t: -t[0])
     for value, title, used, rest, plural in options:
         available = facts['features'].keys() - used - {'winter', 'denim'}
@@ -444,7 +447,15 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         # Compare optimistic bounds in the same order as the final rank.
         # When every remaining noun fits, its derived terms are unavoidable.
         direct = len(set(rest) - expanded)
-        if winner and (capacity, min(0, direct - capacity), value + 3) < winner[0][:3]:
+        second_strong = head_of(title.split(TITLE_SEPARATOR)[1]) in strong
+        bound = (
+            capacity,
+            min(0, direct - capacity),
+            second_strong,
+            min(capacity, len(strong.intersection(rest))),
+            value + 3,
+        )
+        if winner and bound < winner[0][:5]:
             continue
         for text, slots in groups_for(rest, available, highlights):
             count += 1
@@ -460,6 +471,8 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
             rank = (
                 len(slots),
                 -sum(head in expanded for head, _, _ in slots),
+                second_strong,
+                sum(head in strong for head, _, _ in slots),
                 value
                 + quality
                 - 2 * repeated
@@ -494,6 +507,7 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
             {
                 'phrase': part,
                 'core_word': word,
+                'grade': facts['head_grades'][h]['grade'],
                 'sources': source['sources'],
                 'operation': source.get('derivation', '仅提取大词') + '，来自 ' + source['phrase'],
             }

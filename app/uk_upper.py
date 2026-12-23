@@ -6,6 +6,7 @@ import re
 from collections import defaultdict
 from functools import lru_cache
 
+from . import uk_head_grades
 from .keywords import normalized
 from .llm import AIError
 from .outerwear_policy_v123 import BAD_GENDER
@@ -46,7 +47,7 @@ TYPES = {
     'robe': 'robe',
 }
 TOP_TYPES = {'jumper', 'sweatshirt', 'hoodie', 'blouse', 'shirt', 'tshirt', 'tunic', 'cover_up'}
-BROAD = {'outerwear', 'top', 'knitwear', 'activewear', 'workwear', 'casualwear', 'streetwear'}
+BROAD = uk_head_grades.BROAD
 # Fact ID -> short front modifier, detail used after a preposition. Each
 # surface form is tied to one fact. No model-generated prose reaches a draft.
 FEATURES = {
@@ -380,15 +381,19 @@ def match_heads(rows, facts):
     # A style word alone is not a garment name. Only admit a derived
     # category if both a compatible garment query and its product name agree.
     expansions = {}
+    seen = set()
     if 'casualwear' in eligible:
         allowed.add('casual')
     for row in rows:
         if row.get('kind') == 'attribute':
             continue
         phrase = str(row.get('matched_alias') or row.get('phrase') or '').strip()
-        if not phrase or len(phrase) > 100 or BAD_GENDER.search(phrase):
+        if not phrase or len(phrase) > 100:
             continue
         hits = roots(phrase)
+        seen.update(hits)
+        if BAD_GENDER.search(phrase):
+            continue
         # Compound names such as 'parka jacket' can support both names
         # only if this garment is independently eligible for both.
         if not hits or not set(hits) <= eligible:
@@ -438,6 +443,7 @@ def match_heads(rows, facts):
         for h in selected
         if normalized(h) in spellings and normalized(h) + 's' in spellings and not h.endswith('wear')
     }
-    facts['core_heads'] = list(selected)
     facts['head_sources'] = selected
+    facts['head_grades'] = uk_head_grades.upper(facts, seen)
+    facts['core_heads'] = sorted(selected, key=lambda h: 'SAB'.index(facts['head_grades'][h]['grade']))
     return sum(map(len, pool.values()))
