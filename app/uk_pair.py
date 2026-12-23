@@ -279,7 +279,7 @@ def _choices(facts, title, title_keys, options):
             if 'footless' in pair and head in {'pants','trousers'}:
                 penalty += 3
             for text in _forms(keyword, pair):
-                cost = penalty + 2 * ('footless' in text and head not in {'tights','leggings'})
+                cost = penalty + 2 * ('footless' in pair and head not in {'tights','leggings'})
                 by_head[head].append(Group(keyword, pair, text, claims, hits, reuse, cost))
     return by_head
 
@@ -297,6 +297,7 @@ def _cycles(facts, pool, title, title_keys, options, combos, highlights, *, exha
     repeated = {}
     if history and history.starts:
         repeated = {g.text: history.highlight_penalty(g.text) for values in by_head.values() for g in values}
+    bare = {g.text for values in by_head.values() for g in values if uk_quality.bare_group(g.text.lower())}
     # Each state holds its accumulated text, claims, slots and search quality.
     states = [('', frozenset(), (), 0)]
     title_heads = [head_of(t) for t in title.split(TITLE_SEPARATOR)]
@@ -328,6 +329,8 @@ def _cycles(facts, pool, title, title_keys, options, combos, highlights, *, exha
                 groups = slots + (g,)
                 value = quality + 2*len(g.claims) + g.hits - g.penalty - min(2, g.reuse)
                 value -= repeated.get(g.text, 0)
+                if slots and slots[-1].text in bare and g.text in bare:
+                    value -= 3
                 if size + shortest <= 125:
                     buckets[len(groups), size//6, bool(claims & required)].append((text, claims, groups, value))
                 if size < 110 or not required <= claims:

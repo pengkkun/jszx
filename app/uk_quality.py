@@ -49,33 +49,46 @@ class History:
         return 4 * (tuple(words[:3]) in self.starts) + (tuple(words[-4:]) in self.ends) + 2 * overlap
 
 
-def flow_penalty(text):
-    """Penalise chains of bare noun phrases, recycled links and generic padding."""
+LINKS = (
+    ' with ',
+    ' featuring ',
+    ' cut ',
+    ' finished ',
+    ' has ',
+    ' combining ',
+    ' features ',
+    ' that ',
+    ' in a ',
+    ' pairing ',
+)
+
+
+def bare_group(part):
+    return not any(link in part for link in LINKS)
+
+
+def _flow(text):
+    """Return the naturalness deduction and the structural warnings separately."""
     body = text.casefold()
     penalty = 0
-    consecutive = 0
+    issues = []
+    last_bare = False
     for part in body.split(', '):
-        if any(
-            link in part
-            for link in (
-                ' with ',
-                ' featuring ',
-                ' cut ',
-                ' finished ',
-                ' has ',
-                ' combining ',
-                ' features ',
-                ' that ',
-                ' in a ',
-            )
-        ):
-            consecutive = 0
-        else:
-            consecutive += 1
-            if consecutive > 1:
-                penalty += 3
-    for link in (' with ', ' featuring ', ' for ', ' and '):
-        penalty += (4 if link == ' featuring ' else 2) * max(0, body.count(link) - 1)
+        bare = bare_group(part)
+        if bare and last_bare:
+            penalty += 3
+            if not issues:
+                issues.append('连续短名词组')
+        last_bare = bare
+    for sentence in body.split('. '):
+        for link in (' with ', ' featuring ', ' for ', ' and '):
+            penalty += (4 if link == ' featuring ' else 2) * max(0, sentence.count(link) - 1)
+    if body.count(' with ') >= 3 or body.count(' finished with ') > 1:
+        issues.append('重复使用相同连接结构')
+    for word in (' design', ' style', ' finish'):
+        if body.count(word) > 1:
+            words = body.replace(',', ' ').split()
+            penalty += 3 * max(0, words.count(word.strip()) - 1)
     penalty += body.count(' pairing ')
     penalty += 2 * int('footless base layers' in body)
     penalty += 3 * int(
@@ -84,10 +97,18 @@ def flow_penalty(text):
             for x in ('footless bottoms', 'footless thermals', 'footed thermals', 'cropped tights')
         )
     )
-    penalty += 2 * int(' for layering' in body and 'base layers' in body)
+    if ' for layering' in body and 'base layers' in body:
+        penalty += 2
+        issues.append('重复强调叠穿')
     penalty += int('plain finish' in body) + int('plain base layers' in body)
-    penalty += 2 * int('everyday wear' in body and 'layering' in body)
-    return penalty
+    if 'everyday wear' in body and 'layering' in body:
+        penalty += 2
+        issues.append('叠加泛用场景')
+    return penalty, issues
+
+
+def flow_penalty(text):
+    return _flow(text)[0]
 
 
 @dataclass
@@ -97,6 +118,7 @@ class Choice:
     highlight: str
     scores: dict
     payload: tuple
+    issues: list
 
     def summary(self):
         return {
@@ -105,8 +127,9 @@ class Choice:
             'score': sum(self.scores.values()),
             'breakdown': self.scores,
             'distinct_heads': self.rank[0],
-            'priority': list(self.rank[:4]),
-            'highlight_reuse': -self.rank[7],
+            'priority': list(self.rank[:5]),
+            'flow_issues': self.issues,
+            'highlight_reuse': -self.rank[8],
         }
 
 
@@ -120,10 +143,15 @@ class Selection:
         self.total_heads = sum(v['grade'] != 'C' for v in facts['head_grades'].values())
         self.choices = []
         self.count = 0
+        self._variants = {}
+        self._pending_title = None
 
     def competitive(self, bound):
         # The first four tuple elements are coverage, direct-source preference,
-        # A-grade second title noun and A-grade coverage. Scores break ties.
+        # A-grade second title noun and A-grade coverage. Both writers supply
+        # an optional score ceiling before the highlight is known.
+        if len(bound) == 5:
+            bound = (*bound[:4], 1, bound[4])
         return len(self.choices) < 3 or bound >= self.choices[-1].rank[: len(bound)]
 
     def offer(self, priority, title, text, base, tie, payload):
@@ -132,7 +160,8 @@ class Selection:
             return
         scores = dict(base)
         scores['facts'] = self.confidence + 10 * priority[0] // self.total_heads
-        scores['natural'] -= flow_penalty(text)
+        penalty, issues = _flow(text)
+        scores['natural'] -= penalty
         reuse = self.history.highlight_penalty(text)
         scores['novelty'] -= reuse
         scores['length'] = (3 if 67 <= len(title) <= 73 else 2) + (2 if len(text) <= 120 else 0)
@@ -140,6 +169,7 @@ class Selection:
         distance = abs(len(title) - 70) + abs(len(text) - 115)
         rank = (
             *priority,
+            int(not issues),
             sum(scores.values()),
             scores['natural'],
             scores['novelty'],
@@ -149,22 +179,62 @@ class Selection:
             title,
             text,
         )
-        if not self.competitive(rank):
+        # Retain a small set of alternate phrasings for shortlisted titles.
+        # Only validated title winners participate in pruning and selection.
+        current = next((c for c in self.choices if c.title == title), None)
+        contender = self.competitive(rank) and (not current or rank > current.rank)
+        # Writers enumerate highlights by title. A useful alternative can
+        # precede the highlight that first puts this title in the top three.
+        # Buffer at most one such title, within four points of the cut-off.
+        if self._pending_title is not None and title != self._pending_title:
+            self._variants.pop(self._pending_title, None)
+            self._pending_title = None
+        choice = Choice(rank, title, text, scores, payload, issues)
+        if contender:
+            if pair_contract.errors(title, [text], self.context):
+                return
+            self._pending_title = None
+            if current:
+                self.choices.remove(current)
+            self.choices.append(choice)
+            self.choices.sort(key=lambda c: c.rank, reverse=True)
+            if len(self.choices) > 3:
+                self._variants.pop(self.choices.pop().title, None)
+        elif not self._comparable(choice, current or self.choices[-1]):
             return
-        # Keep the strongest highlight for each title so the runner-up is
-        # more useful than another punctuation or modifier-order variant.
-        duplicate = next((c for c in self.choices if c.title == title), None)
-        if duplicate and duplicate.rank >= rank:
+        elif not current:
+            self._pending_title = title
+        variants = self._variants.setdefault(title, {})
+        if len(variants) >= 3 and rank <= min(c.rank for c in variants.values()):
             return
-        # Only a contender can displace a validated entry. A failure here must
-        # leave the previous winner intact and allow subsequent alternatives.
-        if pair_contract.errors(title, [text], self.context):
-            return
-        if duplicate:
-            self.choices.remove(duplicate)
-        self.choices.append(Choice(rank, title, text, scores, payload))
-        self.choices.sort(key=lambda c: c.rank, reverse=True)
-        del self.choices[3:]
+        key = normalized(text)
+        if key not in variants or variants[key].rank < rank:
+            variants[key] = choice
+            if len(variants) > 3:
+                del variants[min(variants, key=lambda k: variants[k].rank)]
+
+    @staticmethod
+    def _comparable(candidate, best):
+        # A replacement may cost at most four points, never coverage or fluency.
+        return candidate.rank[:5] == best.rank[:5] and candidate.rank[5] >= best.rank[5] - 4
+
+    def _shortlist(self):
+        used = set()
+        selected = []
+        for best in self.choices:
+            chosen = best
+            if normalized(best.highlight) in used:
+                for option in sorted(
+                    self._variants[best.title].values(), key=lambda c: c.rank, reverse=True
+                ):
+                    if not self._comparable(option, best) or normalized(option.highlight) in used:
+                        continue
+                    if not pair_contract.errors(option.title, [option.highlight], self.context):
+                        chosen = option
+                        break
+            used.add(normalized(chosen.highlight))
+            selected.append(chosen)
+        return sorted(selected, key=lambda c: c.rank, reverse=True)
 
     def result(self):
         best = self.choices[0]
@@ -173,9 +243,9 @@ class Selection:
             'score_breakdown': best.scores,
             'pair_count': self.count,
             'quality_review': {
-                'version': 1,
+                'version': 2,
                 'coverage': [best.rank[0], self.total_heads],
-                'shortlist': [c.summary() for c in self.choices],
+                'shortlist': [c.summary() for c in self._shortlist()],
             },
         }
 
@@ -190,6 +260,8 @@ def explanation(review):
     ):
         if best['priority'][i] != other['priority'][i]:
             return label + '。'
+    if review.get('version', 1) >= 2 and best['priority'][4] != other['priority'][4]:
+        return '大词优先级相同，推荐稿避开了' + '、'.join(other['flow_issues']) + '。'
     diff = best['score'] - other['score']
     if diff:
         gains = [
@@ -223,6 +295,12 @@ def review_lines(assigned):
         ' / '.join(f'{LABELS[k]} {assigned["score_breakdown"][k]}/{cap}' for k, cap in CAPS.items()),
         '选稿依据　' + explanation(review),
     ]
+    show_flow = review.get('version', 1) >= 2
+    if show_flow:
+        choices = review['shortlist']
+        count = len({normalized(c['highlight']) for c in choices})
+        warning = '、'.join(choices[0]['flow_issues']) or '未发现短名词组连用、重复场景或连接结构堆叠'
+        lines.append(f'亮点检查　{warning}。{len(choices)} 套候选共 {count} 条不同亮点。')
     for i, option in enumerate(review['shortlist'][1:], 1):
         lines.extend(
             [
@@ -231,4 +309,6 @@ def review_lines(assigned):
                 option['highlight'],
             ]
         )
+        if show_flow and option['flow_issues']:
+            lines.append('亮点检查　' + '、'.join(option['flow_issues']))
     return lines

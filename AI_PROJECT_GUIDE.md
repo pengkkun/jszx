@@ -1,3 +1,5 @@
+> 0.10.52 的 uk_quality.Selection 在原有四项大词优先级之后加入亮点句式检查，再比较整套分数。quality_review.version 为 2，旧版按原字段显示。备选只在同一标题下尝试去重，替换前使用 pair_contract.errors 复核，推荐稿与导出路径不变。新增裤装和上装句式对应 uk_grammar.DETAIL_ENDINGS 和 uk_upper_pair.clauses。回归见 tests/test_uk_flow.py。
+
 > 0.10.51 的 UK 短标题流程由 uk_quality.Selection 在生成过程中评估整套候选。保留大词覆盖与分级优先级，按六项分数排序，通过 pair_contract.errors 复核后最多留三个不同标题。assigned.quality_review 保存原稿的候选和比较信息，展示时不重算人工编辑稿。见 tests/test_uk_quality.py。
 
 > 0.10.50 在 UK 短标题组装前按本款已核实事实和可用词源分级。uk_head_grades.py 生成 fact_evidence.head_grades，uk_upper_pair.py 与 uk_pair.py 比较整套文案的不同词根数量与分级，source_notes 保留原稿词级。审核与导出从实际文案解析词根，历史草稿没有分级字段时沿用旧校验。回归用例见 tests/test_uk_head_grades.py。
@@ -8,7 +10,7 @@
 
 # JSZX 无敌标题王 · AI 交接与项目全景说明
 
-> 最后更新：2026-12-23　对应版本：`app/__init__.py` = **0.10.51**
+> 最后更新：2026-12-23　对应版本：`app/__init__.py` = **0.10.52**
 > 本文档面向任何接手本仓库的 AI / 开发者，目标是不依赖历史对话也能理解项目、找到真正生效的代码、按既定规则修改并验证。
 > 规则类结论以**当前代码常量与用户最新口头确认为准**；历史 `README_v*.md` 只记录演进过程，部分长度/结构口径已被 v150 取代，不要直接照搬旧 README 的数字。
 

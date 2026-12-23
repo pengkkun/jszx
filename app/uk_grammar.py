@@ -162,6 +162,13 @@ BY_MODIFIER = {v: k for k, v in MODIFIERS.items()}
 # Extra surface forms name only the recorded properties. Retain their
 # inverse so a manual change must still pass the same evidence checks.
 DETAIL_ENDINGS = {
+    ('wide_band',): 'featuring a wide waistband',
+    ('full',): 'cut to full length',
+    ('tapered',): 'cut with tapered legs',
+    ('footless',): 'in a footless style',
+    ('plain',): 'in a plain design',
+    ('smooth', 'wide_band'): 'with a smooth finish and a wide waistband',
+    ('high_waist', 'skinny'): 'cut for a close fit with a high waist',
     ('skinny',): 'cut for a close fit',
     ('ankle',): 'cut to ankle length',
     ('smooth',): 'with a smooth finish',

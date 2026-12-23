@@ -294,9 +294,25 @@ def clauses(head, available):
             else:
                 # Two coordinated pairs avoid both long comma lists and
                 # invented connective filler in a one-group highlight.
+                if size == 3 and 'contrast_cuff' in attrs:
+                    main = ' and '.join(FEATURES[k][1] for k in group if k != 'contrast_cuff')
+                    yield (
+                        f'This {name.lower()} features {main}. '
+                        'The cuffs are finished with contrast trim on the inside.',
+                        attrs,
+                    )
                 if size == 3:
                     yield name + ' pairing ' + details[0] + ' with ' + ' and '.join(details[1:]), attrs
                 if size == 4:
+                    if {'point_collar', 'button_front'} <= attrs:
+                        main = ' and '.join(
+                            FEATURES[k][1] for k in group if k not in {'point_collar', 'button_front'}
+                        )
+                        yield (
+                            f'This {name.lower()} features {main}. '
+                            'It has a pointed collar and buttons down the front.',
+                            attrs,
+                        )
                     yield (
                         name
                         + ' combining '
