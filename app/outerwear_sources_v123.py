@@ -44,7 +44,9 @@ def _header_columns(header_row):
     sections=[]
     for index,value in sorted((int(k),str(v or '').strip()) for k,v in (header_row or {}).items()):
         if not value:continue
-        if '核心词' in value or '关键词' in value:
+        if value=='长尾词':
+            role='longtail'
+        elif value=='大词' or '核心词' in value or '关键词' in value:
             role='core'
         elif any(word in value for word in ('属性','版型','形容词','材质','风格','场景','功能','细节','袖型','领口','门襟')):
             role='attribute'
@@ -91,7 +93,7 @@ def _role(sheet,col,rownum,filename,header_columns=None):
     return None
 
 
-def _phrases(raw,role):
+def _phrases(raw,role,*,index_unknown=False):
     text=' '.join(str(raw or '').split()).strip(' ,;|')
     if not text:return []
     parts=re.split('[,;|]+',text) if role=='traffic' else [text]
@@ -102,12 +104,16 @@ def _phrases(raw,role):
         if EXCLUDE_TEXT.search(term) or re.fullmatch(r'[\d .%-]+',term):continue
         if re.search(r'[/\\&]',term):continue # Slash-grouped product alternatives are not real phrases
         for pattern,replacement in FIXES:term=pattern.sub(replacement,term)
-        if role in ('core','longtail','hot') and not SHAPES.search(term):continue
+        if role in ('core','longtail','hot') and not SHAPES.search(term):
+            if not index_unknown:continue
+            from .keyword_index import analyse
+            parsed=analyse(term)
+            if not (parsed['heads'] or parsed['candidate']):continue
         result.append(term)
     return result
 
 
-def read_outerwear_bank(path):
+def read_outerwear_bank(path,*,index_unknown=False):
     """Return row-per-role, preserving a cell reference for each Excel phrase."""
     if not is_outerwear_keyword_file(path):raise ValueError('不是已登记的英国女士外套词表')
     src=Path(path)
@@ -122,7 +128,7 @@ def read_outerwear_bank(path):
                 for col,raw in row.items():
                     role=_role(sheet,col,rownum,src.name,resolved_headers)
                     if role is None:continue
-                    for phrase in _phrases(raw,role):
+                    for phrase in _phrases(raw,role,index_unknown=index_unknown):
                         source=f'{src.name}!{sheet}!{_letters(col)}{rownum}'
                         kw=make_keyword(phrase,source,declared=role)
                         kw.update(kind=role,major=major_for_kind(role),product_category=CATEGORY,

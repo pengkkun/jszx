@@ -21,7 +21,7 @@ from .image_sheet_v087 import import_image_updates, validate_image_updates
 from .store import Store
 from .shared_bank import BankSettings
 from . import wordbank_ui, pair_contract
-from .excel_io import import_products,import_keywords,export_template
+from .excel_io import import_products,export_template
 from .keywords import rank_keywords
 from .llm import AIConfig,chat
 from .validation import validate,blocking
@@ -42,9 +42,8 @@ from .testlog_v078 import export_task as export_test_log, read_records as read_t
 from .sleepwear_v089 import (CATEGORY as PYJAMAS_CATEGORY, VERSION as PYJAMAS_VERSION,
                             LEGACY_VERSIONS as PYJAMAS_VERSIONS,
                             validate_pyjamas_title, manual_override_valid)
-from .category_engine_v091 import import_category_keywords,migrate_legacy_sleepwear_to_main_catalogue
-from .keyword_library_v102 import classify_library,winter_workbook_rows
-from .winter_category_v101 import is_winter_keyword_file
+from .category_engine_v091 import migrate_legacy_sleepwear_to_main_catalogue
+from .keyword_library_v102 import read_upload
 from .winter_bottoms_v101 import VERSIONS as WINTER_VERSIONS, validate_winter_title
 from .outerwear_policy_v123 import VERSION as OUTERWEAR_VERSION
 from .outerwear_v123 import validate_outerwear_title
@@ -305,6 +304,7 @@ class MainWindow(QMainWindow):
         self.keyword_query=QLineEdit();self.keyword_query.setPlaceholderText('搜索词语、Excel来源、词库')
         self.keyword_query.textChanged.connect(self.refresh_keywords);row.addWidget(self.keyword_query)
         row.addWidget(button('显示全部词库',self.on_reset_keyword_tree))
+        row.addWidget(button('词库识别与校正',self.on_review_index))
         row.addWidget(button('西柚词库管理',lambda: wordbank_ui.inspect_bank(self)))
         row.addWidget(button('西柚与局域网设置',self.configure_bank))
         self.keyword_count=QLabel();row.addWidget(self.keyword_count);outer.addLayout(row)
@@ -1078,32 +1078,36 @@ class MainWindow(QMainWindow):
         self.refresh_keyword_tree();self.refresh_keywords()
         self.set_status(f'仅在当前源词库中修改了 {count} 条关键词的类别；其他词库中同词不受影响')
 
+    def on_review_index(self):
+        from .keyword_review import IndexDialog
+        typ,big,small,lib_id=self.library_tree_selection()
+        ids=([lib_id] if typ in ('library','role') else self.store.library_ids_for_branch(big,small))
+        if not ids:
+            self.info('词库识别','请先导入英文词库。')
+            return
+        IndexDialog(self,ids).exec()
+
     def on_import_keywords(self):
         paths,_=QFileDialog.getOpenFileNames(self,'选择需要保存的源词库文件','','关键词 (*.xlsx *.xlsm *.csv *.tsv *.txt)')
         if not paths:return
         def do():
+            from .keyword_index import indexed_rows,summary
             totals=[]
             for path in paths:
-                # ONE workbook is ONE bank. Never make three virtual banks
-                # merely because this Excel mentions Trousers/Leggings/Tights.
-                if is_winter_keyword_file(path):
-                    rows,stats=winter_workbook_rows(path)
-                else:
-                    rows,stats=import_category_keywords(path)
-                    if rows is None:
-                        rows=import_keywords(path)
-                        if Path(path).suffix.lower() in ('.xlsx','.xlsm'):
-                            self.store.add_auxiliary_references(parse_aux_refs(path))
+                rows,aux=read_upload(path)
+                if aux:
+                    self.store.add_auxiliary_references(parse_aux_refs(path))
                 result=self.store.import_keyword_library(path,rows)
+                result.update(summary(indexed_rows(self.store,[result['library_id']])))
                 totals.append(result)
             return totals
         def done(result):
             self.refresh_everything()
-            lines=[f"{x['clothing_major']} → {x['clothing_minor']} → {x['file_name']}（{x['unique_terms']}条去重词）"
+            lines=[f"{x['file_name']} · 去重 {x['phrases']} 条，大词 {x['heads']} 个，属性 {x['attributes']} 个，长尾 {x['longtails']} 条，待确认 {x['pending']} 个"
                    for x in result]
-            self.info('源词库导入完成',f'已保存 {len(result)} 份独立源词库（没有拆分成虚拟品类）：\n'+ '\n'.join(lines)+
-                '\n批量生成时可多选这些来源词库，按图片和当前类目规则过滤不合适词。')
-        self.launch_background(do,(),done,'导入独立来源词库')
+            self.info('源词库导入完成','\n'.join(lines)+
+                '\n点击「词库识别与校正」查看英文词根与原词。分类不代表商品适用性，导入未调用 AI。')
+        self.launch_background(do,(),done,'导入词库并识别英文关键词')
 
     def on_show_matches(self):
         skus=self.selected_product_skus()
@@ -1125,7 +1129,7 @@ class MainWindow(QMainWindow):
         self.info('关键词匹配：'+p['sku'],text or '没有匹配的关键词，请补充商品属性或关键词库')
 
     def on_clear_keywords(self):
-        if QMessageBox.question(self,'确认清空','确定删除所有关键词吗？已生成的关键词分配记录不会删除。')!=QMessageBox.StandardButton.Yes:return
+        if QMessageBox.question(self,'确认清空','确定删除所有关键词、识别索引和本地分类记录吗？已生成的关键词分配记录不会删除。')!=QMessageBox.StandardButton.Yes:return
         self.store.clear_keywords();self.refresh_everything()
 
     def refresh_jobs(self):

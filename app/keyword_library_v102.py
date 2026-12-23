@@ -99,3 +99,23 @@ def source_workbook(source):
     s=str(source or '')
     match=re.search(r'([^/\\!:]+?\.(?:xlsx|xlsm|csv|tsv|txt))(?=[! /\\:]|$)',s,re.I)
     return Path(match.group(1)).name.strip() if match else ''
+
+
+
+def read_upload(path):
+    """Keep specialised layouts, with a generic fallback for ordinary flat files."""
+    from .excel_io import import_keywords
+    from .category_engine_v091 import import_category_keywords
+    from .outerwear_sources_v123 import is_outerwear_keyword_file, read_outerwear_bank
+    from .winter_category_v101 import is_winter_keyword_file
+    excel=Path(path).suffix.lower() in ('.xlsx','.xlsm')
+    rows=None
+    if excel and is_winter_keyword_file(path):
+        rows,_=winter_workbook_rows(path)
+    elif is_outerwear_keyword_file(path):
+        rows,_=read_outerwear_bank(path,index_unknown=True)
+    elif excel:
+        rows,_=import_category_keywords(path)
+    if rows:
+        return rows,False
+    return import_keywords(path),excel

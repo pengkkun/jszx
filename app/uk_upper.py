@@ -385,7 +385,7 @@ def match_heads(rows, facts):
     for row in rows:
         if row.get('kind') == 'attribute':
             continue
-        phrase = str(row.get('phrase') or '').strip()
+        phrase = str(row.get('matched_alias') or row.get('phrase') or '').strip()
         if not phrase or len(phrase) > 100 or BAD_GENDER.search(phrase):
             continue
         hits = roots(phrase)
@@ -405,7 +405,7 @@ def match_heads(rows, facts):
             continue
         simple = norm in ALIASES
         external = bool(row.get('xiyou_system') or 'xiyou_system' in sources)
-        score = 3 * simple + int(row.get('kind') == 'core') + 4 * external
+        score = 3 * simple + int(row.get('kind') == 'core' or bool(row.get('indexed_core'))) + 4 * external
         if external:
             sources = list(dict.fromkeys(['xiyou_system', *sources]))
         if (
@@ -414,7 +414,7 @@ def match_heads(rows, facts):
             and any(h not in BROAD - {'top'} for h in hits)
         ):
             expansions.setdefault('casualwear', []).append((score, phrase, tuple(map(str, sources))))
-        if simple and (norm not in spellings or spellings[norm]['weight'] < score):
+        if simple and not row.get('matched_alias') and (norm not in spellings or spellings[norm]['weight'] < score):
             spellings[norm] = {'phrase': phrase, 'sources': list(sources[:4]), 'weight': score}
         for head in set(hits):
             pool[head].append((score, phrase, tuple(map(str, sources))))

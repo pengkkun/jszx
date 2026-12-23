@@ -85,6 +85,14 @@ class Store:
                     sources TEXT NOT NULL DEFAULT '[]', volume INTEGER NOT NULL DEFAULT 0,
                     priority REAL NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS keyword_analysis (
+                    keyword_id INTEGER PRIMARY KEY REFERENCES keywords(id),
+                    version INTEGER NOT NULL, term TEXT NOT NULL, analysis TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_analysis_term ON keyword_analysis(term);
+                CREATE TABLE IF NOT EXISTS keyword_decisions (
+                    term TEXT PRIMARY KEY, payload TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS drafts (
                     sku TEXT PRIMARY KEY, title TEXT NOT NULL, bullets TEXT NOT NULL,
                     assigned TEXT NOT NULL, issues TEXT NOT NULL, approved INTEGER NOT NULL DEFAULT 0,
@@ -128,6 +136,8 @@ class Store:
                         row['id'], product_category_from_source(src), major_for_kind(row['kind']),
                         subcategory_from_source(row['kind'],src)))
             self._migrate_library_origins(c)
+            from .keyword_index import backfill
+            backfill(c)
             c.execute("UPDATE tasks SET status='中断' WHERE status IN ('运行中','暂停')")
 
     @staticmethod
@@ -297,6 +307,7 @@ class Store:
         file_name=Path(path).name
         big,small,target=classify_library(file_name,major=clothing_major,minor=clothing_minor)
         digest=workbook_key(path)
+        entries=list(entries)
         count=self.upsert_keywords(entries)
         with self.conn() as c:
             original=c.execute('SELECT id FROM keyword_libraries WHERE file_name=? ORDER BY id LIMIT 1',
@@ -334,6 +345,8 @@ class Store:
                     c.execute('''INSERT OR IGNORE INTO keyword_library_items
                        (library_id,keyword_id,major,subcategory,source) VALUES(?,?,?,?,?)''',
                        (library_id,kw['id'],role,minor,source))
+            from .keyword_index import backfill
+            backfill(c,library_id)
         return {'library_id':library_id,'imported_entries':count,'unique_terms':len({k.get('normalized') for k in entries}),
                 'file_name':file_name,'clothing_major':big,'clothing_minor':small}
 
@@ -545,6 +558,8 @@ class Store:
 
     def clear_keywords(self):
         with self.conn() as c:
+            c.execute('DELETE FROM keyword_analysis')
+            c.execute('DELETE FROM keyword_decisions')
             c.execute('DELETE FROM keyword_library_items')
             c.execute('DELETE FROM keyword_libraries')
             c.execute('DELETE FROM keyword_placements')

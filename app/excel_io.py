@@ -238,7 +238,20 @@ def import_keywords(path):
         sparse=[(i,{j:value for j,value in enumerate(row) if string(value)})
                 for i,row in enumerate(rows[:8],1)]
         marked=core_columns(sparse)
+        # Simple parallel columns also occur without bilingual pairs.
+        roles={col:'core' for col in marked}
+        explicit={'大词':'core','属性词':'attribute','属性':'attribute','attribute':'attribute',
+                  'attributes':'attribute','长尾词':'longtail','longtail':'longtail',
+                  'long_tail':'longtail','long_tail_keywords':'longtail'}
+        for rownum,values in sparse:
+            if rownum!=1 and rownum not in marked.values():continue
+            for col,heading in values.items():
+                role=explicit.get(clean_header(heading))
+                if role and marked.get(col,rownum)==rownum:
+                    marked[col]=rownum
+                    roles[col]=role
         for col,header_row in marked.items():
+            role=roles[col]
             # Column classification has priority, but compatible metadata such
             # as 'search volume' must not be silently discarded.
             headers=[string(v).strip().casefold().replace(' ','_') for v in rows[header_row-1]]
@@ -249,12 +262,11 @@ def import_keywords(path):
                 for phrase in core_phrases(raw):
                     if not _is_english_phrase(phrase) or core_header(phrase):continue
                     kw=make_keyword(phrase,f'{source}!{_excel_col(col)}{rownum}',
-                                    _value(row,volume_col),declared='core')
-                    kw['kind']='core'
-                    kw['major']='core'
-                    kw['subcategory']='核心商品词'
+                                    _value(row,volume_col),declared=role)
+                    kw['kind']=kw['major']=role
+                    kw['subcategory']={'core':'核心商品词','attribute':'可核实属性','longtail':'精准长尾'}[role]
                     kw['product_category']=product_category_from_source(source)
-                    kw['header_explicit_core']=True
+                    kw['header_explicit_core']=(role=='core')
                     if kw['normalized']:output.append(kw)
 
         score,header,mp=header_match(rows,{'phrase':KEY_ALIASES,

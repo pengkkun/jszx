@@ -38,7 +38,7 @@ def _index(rows, facts, parts):
     pool = defaultdict(set)
     signals = defaultdict(int)
     for row in rows:
-        raw = str(row.get('phrase') or '').strip().casefold()
+        raw = str(row.get('matched_alias') or row.get('phrase') or '').strip().casefold()
         if not re.fullmatch(r'[a-z -]+', raw):
             continue
         term = ' '.join(raw.replace('-', ' ').split()).removesuffix(' uk')

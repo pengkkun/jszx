@@ -90,6 +90,8 @@ class GenerateWorker(QThread):
         # category selects the policy; a pyjama must never be run as a sweatshirt.
         group=common_facts(members,sku)
         use_v150 = self.mode == 'short_pair' and SHORT_PAIR_ENGINE == 'v150' and self.backend != 'kimi'
+        if use_v150 and self.selected_library_ids and not kw_rows:
+            return '失败','所选源词库没有可用词，请在「词库识别与校正」查看待确认词，或补充词库'
         group,scoped_bank=scope_product(group,kw_rows,self.selected_categories,self.fallback_locale,
                                         require_pair=not use_v150)
         from .learning_memory_v135 import active_memory
@@ -299,6 +301,10 @@ class GenerateWorker(QThread):
     def _batch_bank(self):
         rows = (self.store.keywords_from_libraries(self.selected_library_ids, self.selected_categories[0])
                 if self.selected_library_ids else self.store.keywords())
+        if (self.mode=='short_pair' and self.backend!='kimi' and SHORT_PAIR_ENGINE=='v150'
+                and self.selected_library_ids and len(self.selected_categories)==1):
+            from .keyword_index import apply_to_bank
+            rows=apply_to_bank(self.store,rows,self.selected_categories[0])
         if not self.use_xiyou_system:
             return rows
         from .shared_bank import supplement

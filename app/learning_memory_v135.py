@@ -102,7 +102,7 @@ def prepare_messages(messages,stage=''):
     """Stable common prefix, branch lessons, original prompt; examples only on explicit text review/match.
     Never put other-product examples in an image inspection/classification call.
     """
-    if stage in ("AI自主短标题亮点实验", "UK裤装三图事实识别", "UK上装三图事实识别"):
+    if stage in ("AI自主短标题亮点实验", "UK裤装三图事实识别", "UK上装三图事实识别", "英文候选大词分类"):
         return messages,None  # These stages own their prompt. Never inject writing examples.
     m=_active.get()
     if not m or not messages or messages[0].get('role')!='system' or not isinstance(messages[0].get('content'),str):

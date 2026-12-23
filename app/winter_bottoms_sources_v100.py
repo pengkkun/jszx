@@ -63,12 +63,13 @@ RISK_MARKERS = {
     'theme': r'\b(?:christmas|xmas|halloween|valentine|england|football|world cup)\b',
 }
 
-def _looks_like_phrase(text):
+def _looks_like_phrase(text, *, core_cell=False):
     txt=' '.join(str(text or '').split()).strip()
     if not 3<=len(txt)<=100 or len(txt.split())>15:return False
     if re.search(r'[\u3400-\u9fff]|https?://|www\.|\b(?:asin|amzn1|\$|https)\b',txt,re.I):return False
     if not re.search('[A-Za-z]{3}',txt):return False
-    if txt.casefold() in {'keywords','keyword','core','hot words','traffic','leggings'}:return False
+    if txt.casefold() in {'keywords','keyword','core','hot words','traffic'}:return False
+    if txt.casefold()=='leggings' and not core_cell:return False
     return True
 
 def _normalize(txt):return re.sub(r'[^a-z0-9]+',' ',txt.casefold()).strip()
@@ -85,12 +86,17 @@ def read_keyword_references(path, *, period):
         for sheet,sheetpath in _sheet_paths(z):
             if sheet not in selected:continue
             mode,mapped=selected[sheet]
+            headers={}
             for rownum,row in _rows(z,sheetpath,strings):
+                if mode=='core_attr' and rownum==1:
+                    headers={col:{'大词':'core','核心词':'core','关键词':'core','长尾词':'longtail','属性词':'attribute'}.get(str(v).strip())
+                             for col,v in row.items()}
                 for col,value in row.items():
                     if mapped is not None and col not in mapped:continue
                     if mode=='core_attr':
                         if rownum==1:continue
-                        if col==0:role='core'
+                        if headers.get(col):role=headers[col]
+                        elif col==0:role='core'
                         elif col in (4,6,8,10,12):role='attribute'
                         else:continue
                     elif mode=='longtail':role='longtail'
@@ -99,7 +105,7 @@ def read_keyword_references(path, *, period):
                         role=mapped.get(col) if mapped else 'longtail'
                     elif mode=='hot':role='hot'
                     else:continue
-                    if not _looks_like_phrase(value):continue
+                    if not _looks_like_phrase(value,core_cell=(mode=='core_attr' and role=='core')):continue
                     phrase=' '.join(str(value).split()).strip(' ,;|')
                     raw+=1;counts[role]+=1
                     tags=[t for t,r in CATEGORY_MARKERS.items() if r.search(phrase)]
