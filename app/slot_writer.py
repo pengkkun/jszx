@@ -17,15 +17,18 @@ def claims(spec, keys, head=None):
     return ids if len(ids) == len(keys) else None
 
 
-def titles(spec):
+def titles(spec, expected=None):
     for hit in spec['queries']:
         phrase, head = hit['phrase'], hit['head']
+        if expected is not None and not expected.startswith(phrase + ' '):
+            continue
         if not pair_contract.precise_tail(phrase) or head not in spec['nouns']:
             continue
         start = claims(spec, hit['attrs'], head)
         if start is None:
             continue
-        options = [k for k in spec['details'] if spec['families'].get(k, k) not in start]
+        options = [k for k, detail in spec['details'].items() if spec['families'].get(k, k) not in start
+                   and (expected is None or detail in expected)]
         for n in range(1, min(6, len(options)) + 1):
             for keys in combinations(options, n):
                 occupied = claims(spec, [*hit['attrs'], *keys], head)
@@ -34,7 +37,7 @@ def titles(spec):
                 parts = [spec['details'][k] for k in keys]
                 title = ' '.join([phrase, *parts])
                 if 65 <= len(title) <= 75:
-                    yield title, hit, keys, occupied
+                    yield title, hit, keys, occupied.difference(spec.get('shared', []))
 
 
 def variants(spec, head, first):
@@ -85,6 +88,15 @@ def audit(title, text, facts):
     spec = facts.get('slots')
     if not spec:
         return ['错误：缺少插槽依据']
+    if spec.get('locale') == 'UK':
+        from .title_word_cap import word_cap_issues
+        from .policy_v080 import violating_brands
+        from .uk_heads import thermal_overlap
+        if violating_brands(title + ' ' + text) or thermal_overlap(title + ' ' + text):
+            return ['错误：英国文案含品牌或重复保暖词']
+        issues = word_cap_issues(title) + word_cap_issues(text)
+        if issues:
+            return ['错误：' + issue for issue in issues]
     parts = text.split(', ')
     if not 1 <= len(parts) <= 4:
         return ['错误：亮点最多四组']
@@ -93,7 +105,7 @@ def audit(title, text, facts):
                for i, part in enumerate(parts)]
     if not all(matches):
         return ['错误：亮点不符合已核实的属性和关键词插槽']
-    for candidate, hit, _, taken in titles(spec):
+    for candidate, hit, _, taken in titles(spec, title):
         if candidate != title:
             continue
         for selected in product(*matches):
@@ -105,6 +117,9 @@ def audit(title, text, facts):
                 used.update(keys)
                 heads.add(h)
             else:
+                if spec.get('locale') == 'UK':
+                    from .uk_head_grades import check_used
+                    return check_used(facts, heads)
                 return []
     return ['错误：请核对四词以上原长尾、商品依据及标题和亮点的重复用词']
 
@@ -118,10 +133,10 @@ def highlights(spec, pool, first_head, used, reserved, combos):
                 heads = (first, *others)
                 if frozenset(normalized(h) for h in heads) in combos:
                     continue
-                implied = {spec['implicit'][h] for h in heads if h in spec['implicit']}
+                implied = set().union(*(claims(spec, (), h) for h in heads))
                 lists = []
                 for i, h in enumerate(heads):
-                    blocked = used | (implied - {spec['implicit'].get(h)})
+                    blocked = used | (implied - claims(spec, (), h))
                     opts = [g for g in pool[h, i == 0] if not blocked & g[2]]
                     if not opts:
                         break
@@ -209,6 +224,7 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
                     backend=backend, vision_tags=obs, fact_evidence=facts, core_words=[hit['head'], *(g[1] for g in groups)],
                     source_notes=notes, bank_count=len(rows), candidate_count=len(spec['queries']),
                     selected_composition=layout, search_query=hit, strategy='原长尾＋属性插槽',
+                    needs_human_review=bool(facts.get('review_notes')),
                     **contest.result(), **meta)
     return dict(result=dict(title=best.title, highlight=best.highlight, mechanical_pass=True, issues=[]),
                 assigned=assigned)

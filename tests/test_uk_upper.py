@@ -3,11 +3,11 @@ import json
 import pytest
 from PIL import Image
 
-from app import pair_contract, short_pair_v150
+from app import pair_contract, short_pair_v150, slot_writer
 from app.keyword_library_v102 import classify_library
 from app.llm import AIConfig, AIError
 from app.store import Store
-from app.uk_upper import REVISION, facts_for, head_of, match_heads, parse
+from app.uk_upper import facts_for, head_of, match_heads, parse
 from app.uk_upper_pair import compose
 from app.worker import GenerateWorker
 from app.xiyou_catalog import bucket
@@ -195,7 +195,8 @@ def test_worker_calls_vision_once_and_composes_locally(tmp_path, monkeypatch):
         paths.append(str(path))
     store.upsert_products([{'sku': 'A', 'name': '女士套头毛衣', 'images': paths, 'category': TOP}])
     bank = [
-        dict(row, placements=[{'category': TOP, 'major': 'core'}]) for row in rows(BANK + ['secret_bank'])
+        dict(row, placements=[{'category': TOP, 'major': 'core'}])
+        for row in rows(BANK + ['V-Neck Jumper for Women', 'secret_bank'])
     ]
     worker = GenerateWorker(
         store,
@@ -212,7 +213,7 @@ def test_worker_calls_vision_once_and_composes_locally(tmp_path, monkeypatch):
         assert kwargs['max_attempts'] == 1
         assert 'secret_bank' not in json.dumps(messages)
         assert len(messages[-1]['content']) == 4
-        obs = tags('jumper', 'v_neck ribbed drop long_sleeve rib_cuff rib_hem relaxed')
+        obs = tags('jumper', 'v_neck ribbed drop long_sleeve rib_cuff rib_hem relaxed knit striped')
         return json.dumps(dict(obs, title='ignore me', highlight='ignore me'))
 
     monkeypatch.setattr(short_pair_v150, 'chat', chat)
@@ -221,7 +222,10 @@ def test_worker_calls_vision_once_and_composes_locally(tmp_path, monkeypatch):
         assert status == '完成', detail
         d = store.draft('A')
         assert 'ignore me' not in d['title'] + d['bullets'][0]
-        assert d['assigned']['writer_rule_version'] == REVISION
+        assert d['assigned']['writer_rule_version'] == slot_writer.REVISION
+        assert d['title'].startswith('V-Neck Jumper for Women ')
+        assert d['assigned']['selected_composition']['tails'] == ['V-Neck Jumper for Women']
+        assert pair_contract.errors(d['title'].replace('V-Neck', 'Crew Neck'), d['bullets'], d['assigned'])
         assert d['assigned']['cache_hit'] == repeat and len(calls) == 1
     assert worker.process_one('A', bank[-1:])[0] == '失败'
     assert len(calls) == 1 and store.draft('A')['title'] == d['title']

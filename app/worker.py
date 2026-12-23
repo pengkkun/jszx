@@ -213,10 +213,8 @@ class GenerateWorker(QThread):
                         group['search_reference'] = (parent.get('attributes') or {}).get('原德语标题', '')
                         if len(source_heads(scoped_bank)) < 3:
                             return '失败','没有足够的德语鞋类大词，未调用识图'
-                    elif cat in uk_upper.CATEGORIES:
-                        from .uk_upper_pair import compose
                     else:
-                        from .uk_pair import compose
+                        from .uk_slots import compose
                     from .uk_facts import family_sizes
                     from .keywords import normalized
                     obs, meta = observe(self.config, group, members, self.store)
