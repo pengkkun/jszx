@@ -225,3 +225,37 @@ def test_worker_calls_vision_once_and_composes_locally(tmp_path, monkeypatch):
         assert d['assigned']['cache_hit'] == repeat and len(calls) == 1
     assert worker.process_one('A', bank[-1:])[0] == '失败'
     assert len(calls) == 1 and store.draft('A')['title'] == d['title']
+
+
+@pytest.mark.parametrize(
+    'kind,details',
+    [
+        ('jumper', 'knit crew_neck long_sleeve rib_cuff rib_hem relaxed'),
+        ('blouse', 'v_neck front_buttons long_sleeve relaxed plain curved_hem'),
+        ('shirt', 'point_collar front_buttons long_sleeve curved_hem checked relaxed split_pocket'),
+    ],
+)
+def test_sparse_tops_reuse_no_detail_and_reject_pouch_on_shirt(kind, details):
+    rep = generate(kind, details)
+    a, r = rep['assigned'], rep['result']
+    assert not pair_contract.errors(r['title'], [r['highlight']], a)
+    assert len(set(a['core_words'])) == len(a['core_words'])
+    if kind == 'shirt':
+        assert 'split_pocket' not in a['fact_evidence']['features']
+        assert '口袋' not in a['fact_evidence']['claims']
+        assert a['needs_human_review'] and 'pocket' not in (r['title'] + r['highlight']).lower()
+    if kind == 'blouse':
+        assert 'sleeves' in r['highlight']
+        altered = r['highlight'].replace('long sleeves', 'short sleeves')
+        assert pair_contract.errors(r['title'], [altered], a)
+
+
+def test_stand_collar_does_not_alone_imply_pullover():
+    p = {'selected_keyword_category': TOP, 'name': '女士印花卫衣'}
+    obs = tags('sweatshirt', 'stand_collar drop long_sleeve rib_cuff rib_hem relaxed camo')
+    obs['absent'] = ['full_zip', 'front_buttons']
+    assert 'pullover' not in facts_for(p, obs)['eligible']
+    obs['evidence'] = 'Photos show a pullover with a stand collar.'
+    assert 'pullover' in facts_for(p, obs)['eligible']
+    obs['visible'].append('snap')
+    assert 'pullover' not in facts_for(p, obs)['eligible']

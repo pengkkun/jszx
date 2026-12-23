@@ -54,6 +54,8 @@ ORDER = [
     'denim',
 ]
 DISTINCTIVE = {
+    'crew_neck',
+    'stand_collar',
     'v_neck',
     'full_zip',
     'hood',
@@ -80,11 +82,22 @@ def noun(head):
     return {'t-shirt': 'T-Shirt', 'cover-up': 'Cover-Up'}.get(head, head.capitalize())
 
 
-def title_detail(key):
-    words = FEATURES[key][1].split()
+# Alternative descriptions specify the location of a visible detail.
+# Both short and expanded forms consume the same evidence exactly once.
+DETAIL_FORMS = {
+    'front_buttons': 'a row of buttons down the front',
+    'relaxed': 'a relaxed fit through the body',
+    'rib_hem': 'ribbing along the hem',
+    'rib_cuff': 'ribbing at the cuffs',
+    'knit': 'a textured knit surface',
+}
+
+
+def title_detail(detail):
+    words = detail.split()
     return ' '.join(
         w
-        if w in ('a', 'an', 'the', 'and', 'at', 'down', 'inside', 'around')
+        if w in ('a', 'an', 'the', 'and', 'at', 'of', 'on', 'down', 'inside', 'around', 'through', 'along')
         else '-'.join(part.capitalize() for part in w.split('-'))
         for w in words
     )
@@ -115,10 +128,12 @@ def title_parts(facts, head, first, plural=False):
                         or (head == 'hoodie' and k == 'hood')
                     ):
                         continue
-                    part = base + ' with ' + title_detail(k)
-                    if first:
-                        part = "Women's " + part
-                    yield part, frozenset((*prefix, k))
+                    for detail in dict.fromkeys((FEATURES[k][1], DETAIL_FORMS.get(k))):
+                        if detail:
+                            part = base + ' with ' + title_detail(detail)
+                            if first:
+                                part = "Women's " + part
+                            yield part, frozenset((*prefix, k))
 
 
 def allocations(facts):
@@ -136,6 +151,7 @@ def allocations(facts):
 
 
 def titles(facts, reserved):
+    prior_endings = {' '.join(t.split()[-5:]) for t in reserved}
     for first, second, rest, plural in allocations(facts):
         left = list(title_parts(facts, first, True, plural))
         right = list(title_parts(facts, second, False))
@@ -162,6 +178,7 @@ def titles(facts, reserved):
                     + 3 * len(keys & DISTINCTIVE)
                     + 2 * (' for Women' in a)
                     - abs(len(title) - 70) / 4
+                    - 6 * (' '.join(norm.split()[-5:]) in prior_endings)
                     - 2 * (len(keys) > 3)
                     - 2 * (a.startswith("Women's") and ' with ' in b)
                 )
@@ -170,9 +187,70 @@ def titles(facts, reserved):
         yield from sorted(best.values(), key=lambda x: -x[0])
 
 
+def fit_clauses(head, available):
+    # Connect upper-body details to the cut and hem in a single keyword group.
+    if 'relaxed' not in available or head in BROAD - {'top'}:
+        return
+    hems = available & {'curved_hem', 'straight_hem', 'rib_hem', 'band_hem'}
+    sleeves = available & {'long_sleeve', 'short_sleeve', 'balloon'}
+    upper = available & {
+        'point_collar',
+        'v_neck',
+        'crew_neck',
+        'stand_collar',
+        'plain',
+        'drop',
+        'front_buttons',
+        'lapels',
+    }
+    for hem in sorted(hems):
+        if 'front_buttons' in upper:
+            cut = 'This ' + noun(head).lower() + ' is cut for a relaxed fit through the body.'
+            placket = (
+                ' A row of buttons runs down the front towards the '
+                + FEATURES[hem][1].removeprefix('a ')
+                + '.'
+            )
+            yield cut + placket, frozenset(('front_buttons', 'relaxed', hem))
+            for neckline in sorted(upper & {'point_collar', 'v_neck', 'stand_collar', 'lapels'}):
+                start = (
+                    'This '
+                    + noun(head).lower()
+                    + ' has '
+                    + FEATURES[neckline][1]
+                    + ' and '
+                    + DETAIL_FORMS['front_buttons']
+                )
+                end = '. The body has a relaxed fit and ' + FEATURES[hem][1] + '.'
+                yield start + end, frozenset((neckline, 'front_buttons', 'relaxed', hem))
+        for sleeve in sorted(sleeves):
+            for key in sorted(upper):
+                keys = frozenset((key, sleeve, hem, 'relaxed'))
+                start = (
+                    'This '
+                    + noun(head).lower()
+                    + ' has '
+                    + FEATURES[key][1]
+                    + ' and '
+                    + FEATURES[sleeve][1]
+                )
+                end = ' and ends in ' + FEATURES[hem][1] + '.'
+                yield start + '. It is cut for a relaxed fit through the body' + end, keys
+                if hem == 'rib_hem' and 'rib_cuff' in available:
+                    fit = 'This ' + noun(head).lower() + ' has a relaxed fit with '
+                    trim = '. Ribbing runs around the cuffs and along the hem.'
+                    yield fit + FEATURES[key][1] + ' and ' + FEATURES[sleeve][1] + trim, keys | {'rib_cuff'}
+                for cuff in sorted(available & {'rib_cuff', 'button_cuff', 'elastic_cuff'}):
+                    yield (
+                        start + ' with ' + FEATURES[cuff][1] + '. It is cut for a relaxed fit' + end,
+                        keys | {cuff},
+                    )
+
+
 def clauses(head, available):
     """A group expresses one garment name with one or more observed details."""
     name = noun(head)
+    yield from fit_clauses(head, available)
     keys = sorted(available - {'denim', 'winter'})
     if head == 'jacket' and 'sleeveless' in available:
         # A gilet is only a jacket when explicitly qualified as sleeveless.
@@ -188,9 +266,15 @@ def clauses(head, available):
                     yield 'Sleeveless Jacket', attrs
                     continue
                 yield name + ' with ' + details[0], attrs
+                if group[0] in DETAIL_FORMS:
+                    yield name + ' with ' + DETAIL_FORMS[group[0]], attrs
                 if FEATURES[group[0]][0]:
                     yield FEATURES[group[0]][0] + ' ' + name, attrs
             elif size == 2:
+                if 'long_sleeve' in attrs:
+                    for cuff in attrs & {'rib_cuff', 'elastic_cuff', 'button_cuff'}:
+                        yield name + ' with long sleeves finished with ' + FEATURES[cuff][1], attrs
+                        yield name + ' featuring long sleeves with ' + FEATURES[cuff][1], attrs
                 yield name + ' with ' + ' and '.join(details), attrs
                 for i, k in enumerate(group):
                     if FEATURES[k][0]:
@@ -318,6 +402,7 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     prior_titles, prior_keywords, prior_combos = reserved
     winner = None
     count = 0
+    prior_endings = {' '.join(h.split()[-7:]) for h in highlights}
     options = sorted(titles(facts, prior_titles), key=lambda t: -t[0])
     for value, title, used, rest, plural in options:
         available = facts['features'].keys() - used
@@ -330,13 +415,17 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
             novelty = int(frozenset(map(normalized, terms)) not in prior_combos) + int(
                 not prior_keywords.intersection(terms)
             )
-            quality = int(len(text) <= 120) + novelty
+            quality = 1 + novelty - 4 * (len(text) > 120)
             repeated = sum(
-                max(0, text.casefold().count(w) - 1) for w in ('button', 'ribbed', ' with ', ' featuring ')
+                max(0, text.casefold().count(w) - 1)
+                for w in ('button', 'ribbed', 'ribbing', ' with ', ' featuring ')
             )
             rank = (
                 len(slots),
-                value + quality,
+                value
+                + quality
+                - 2 * repeated
+                - 4 * (' '.join(normalized(text).split()[-7:]) in prior_endings),
                 -repeated,
                 text.startswith('This '),
                 -text.count(' pairing '),
@@ -397,7 +486,7 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         candidate_count=matched,
         bank_count=len(rows),
         pair_count=count,
-        needs_human_review=plural,
+        needs_human_review=bool(facts['review_notes']),
         **meta,
     )
     issues = pair_contract.errors(title, [text], assigned)

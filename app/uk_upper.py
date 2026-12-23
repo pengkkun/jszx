@@ -199,6 +199,11 @@ def facts_for(product, obs):
     # A quilt pattern alone is not evidence of padding or filling.
     evidence = {k: '图片' for k in seen if k != 'padded'}
 
+    review_notes = []
+    if 'split_pocket' in evidence and kind not in {'hoodie', 'sweatshirt'}:
+        del evidence['split_pocket']
+        review_notes.append('未采用与款式不符的分体袋鼠兜标签，请核对口袋位置')
+
     def named(pattern):
         return bool(re.search(pattern, name, re.IGNORECASE)) and not re.search(
             r'(?:非|无|不|未|仿|没有|no |not |without |faux )(?:' + pattern + r')', name, re.IGNORECASE
@@ -259,7 +264,7 @@ def facts_for(product, obs):
         raise AIError('识别到冲突的衣长、袖型、图案或款式，请复核')
     if keys & {'hood', 'drawstring', 'plush_hood'} and 'hood' in absent:
         raise AIError('连帽属性冲突，请复核')
-    if any(k.endswith('pockets') for k in keys) and 'pockets' in absent:
+    if any('pocket' in k for k in keys) and 'pockets' in absent:
         raise AIError('口袋属性冲突，请复核')
     if 'sleeveless' in keys and keys & {'leopard_cuff', 'contrast_cuff'}:
         raise AIError('无袖款式与袖口属性冲突，请复核')
@@ -272,8 +277,18 @@ def facts_for(product, obs):
     available = TYPES[kind].split()
     if (
         kind in ('sweatshirt', 'hoodie')
-        and not keys & {'full_zip', 'zip', 'button_front', 'open_front'}
-        and (named('套头|pullover') or keys & {'high_neck', 'crew_neck'})
+        and not keys & {'full_zip', 'zip', 'button_front', 'front_buttons', 'open_front', 'snap'}
+        and (
+            named('套头|pullover')
+            or keys & {'high_neck', 'crew_neck'}
+            or (
+                keys & {'stand_collar'}
+                and {'full_zip', 'front_buttons'} <= absent
+                and re.search(
+                    r'\b(?:show|shows|is) (?:a )?pullover\b', obs.get('evidence', ''), re.IGNORECASE
+                )
+            )
+        )
     ):
         available.append('pullover')
     if kind == 'hoodie' and 'full_zip' in keys:
@@ -287,7 +302,7 @@ def facts_for(product, obs):
     if kind == 'jacket' and keys & {'mid_length', 'longline'} and named('大衣|棉服|棉袄'):
         available.append('coat')
     claims = claim_evidence(product)
-    if any('pocket' in k for k in seen):
+    if any('pocket' in k for k in keys):
         claims['口袋'] = '图片'
     if 'drawstring' in seen:
         claims['抽绳'] = '图片'
@@ -296,7 +311,7 @@ def facts_for(product, obs):
         'features': dict(sorted(evidence.items())),
         'claims': claims,
         'eligible': available,
-        'review_notes': [],
+        'review_notes': review_notes,
     }
 
 
