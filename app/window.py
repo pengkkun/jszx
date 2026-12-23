@@ -1542,9 +1542,16 @@ class MainWindow(QMainWindow):
                 if assign.get('writer_rule_version') == uk_upper.REVISION:
                     from .uk_upper import head_of
                     sources = assign['fact_evidence'].get('head_sources', {})
+                    actual = {head_of(p) for p in d['title'].split(TITLE_SEPARATOR) + hl.split(', ')}
+                    unused = [h for h in sources if h not in actual]
+                    derived = [h for h in sources if h in actual and sources[h].get('derivation')]
+                    texts.append(f'不同大词覆盖 {len(sources)-len(unused)}/{len(sources)}，其中扩展词 {len(derived)} 个')
+                    if unused:
+                        texts.append('未采用：'+' / '.join(unused))
                     texts.append('全部匹配大词及词库原词（含未采用）')
                     for head, info in sources.items():
-                        texts.append(f"{head} ← {info['phrase']}　" + '、'.join(info['sources']))
+                        label = '（扩展）' if info.get('derivation') else ''
+                        texts.append(f"{head}{label} ← {info['phrase']}　" + '、'.join(info['sources']))
                 heads = [head_of(part) for part in d['title'].split(TITLE_SEPARATOR) + hl.split(', ')]
                 if assign.get('writer_rule_version')==uk_upper.REVISION and not assign.get('manually_edited'):
                     heads = assign['core_words']

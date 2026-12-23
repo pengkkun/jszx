@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 from collections import defaultdict
-from itertools import combinations
+from itertools import combinations, product
 
 from . import pair_contract
 from .keywords import normalized
@@ -143,6 +143,10 @@ def allocations(facts):
     if len(heads) < 2 or heads[0] in BROAD - {'top'}:
         return
     for second in heads[1:]:
+        if second in {'streetwear', 'casualwear'} or (
+            second == 'jumper' and facts['category'] == 'sweatshirt'
+        ):
+            continue  # Style categories are supplemental, never a title anchor.
         rest = [h for h in heads[1:] if h != second]
         if rest:
             yield heads[0], second, rest, False
@@ -275,7 +279,15 @@ def clauses(head, available):
                     for cuff in attrs & {'rib_cuff', 'elastic_cuff', 'button_cuff'}:
                         yield name + ' with long sleeves finished with ' + FEATURES[cuff][1], attrs
                         yield name + ' featuring long sleeves with ' + FEATURES[cuff][1], attrs
-                yield name + ' with ' + ' and '.join(details), attrs
+                # Alternative descriptions consume the same attributes and leave
+                # room for another garment name without repeating a detail.
+                variants = [
+                    (FEATURES[k][1], DETAIL_FORMS[k]) if k in DETAIL_FORMS else (FEATURES[k][1],)
+                    for k in group
+                ]
+                for pair in product(*variants):
+                    for link in (' with ', ' featuring '):
+                        yield name + link + ' and '.join(pair), attrs
                 for i, k in enumerate(group):
                     if FEATURES[k][0]:
                         yield FEATURES[k][0] + ' ' + name + ' featuring ' + details[1 - i], attrs
@@ -324,35 +336,56 @@ def groups_for(heads, available, previous):
     # remaining facts bound group count, never a pre-set number of slots.
     choices = {h: sorted((len(t), t, k) for t, k in clauses(h, available) if len(t) <= 125) for h in heads}
     sizes = {h: [n for n, _, _ in options] for h, options in choices.items()}
+
+    def search(chosen, limit):
+        # Prefix lengths alone cannot tell us which evidence is still free.
+        # Keep a small sample for ranking, then retry without pruning before
+        # giving up a head. The fallback only needs one valid witness.
+        if any(not sizes[h] for h in chosen):
+            return
+        seen = defaultdict(int)
+
+        def visit(i, text, used, slots):
+            head = chosen[i]
+            later = chosen[i + 1 :]
+            prefix = len(text) + 2 * bool(text)
+            shortest = sum(sizes[h][0] + 2 for h in later)
+            longest = sum(sizes[h][-1] + 2 for h in later)
+            start = bisect_right(sizes[head], 109 - prefix - longest)
+            stop = bisect_right(sizes[head], 125 - prefix - shortest)
+            for index in range(start, stop):
+                _, part, keys = choices[head][index]
+                if keys & used or len(available) - len(used) - len(keys) < len(later):
+                    continue
+                full = text + ', ' + part if text else part
+                slot = (head, part, keys)
+                if not later:
+                    if normalized(full) not in previous and not word_cap_issues(full):
+                        yield full, slots + [slot]
+                    continue
+                if limit:
+                    bucket = (i, len(full) // 5)
+                    if seen[bucket] >= limit:
+                        continue
+                    seen[bucket] += 1
+                yield from visit(i + 1, full, used | keys, slots + [slot])
+
+        yield from visit(0, '', frozenset(), [])
+
     for count in range(min(len(heads), len(available)), 0, -1):
         found = False
         for chosen in combinations(heads, count):
-            states = [('', frozenset(), [])]
-            for i, head in enumerate(chosen):
-                remaining = count - i - 1
-                buckets = defaultdict(list)
-                for text, used, slots in states:
-                    prefix_size = len(text) + 2 * bool(text)
-                    stop = bisect_right(sizes[head], 125 - prefix_size - 12 * remaining)
-                    start = 0 if remaining else bisect_right(sizes[head], 109 - prefix_size)
-                    for index in range(start, stop):
-                        _, part, keys = choices[head][index]
-                        if keys & used or len(available) - len(used) - len(keys) < remaining:
-                            continue
-                        size = prefix_size + len(part)
-                        full = text + ', ' + part if text else part
-                        slot = (head, part, keys)
-                        if not remaining:
-                            if normalized(full) not in previous and not word_cap_issues(full):
-                                found = True
-                                yield full, slots + [slot]
-                        else:
-                            bucket = buckets[size // 5]
-                            if len(bucket) < 6:
-                                bucket.append((full, used | keys, slots + [slot]))
-                states = [s for bucket in buckets.values() for s in bucket]
+            for result in search(chosen, 8 if count > 2 else None):
+                found = True
+                yield result
         if found:
             return
+        if count > 2:
+            for chosen in combinations(heads, count):
+                witness = next(search(chosen, None), None)
+                if witness:
+                    yield witness
+                    return
 
 
 def audit(title, text, facts):
@@ -403,11 +436,15 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     winner = None
     count = 0
     prior_endings = {' '.join(h.split()[-7:]) for h in highlights}
+    expanded = {h for h, source in facts['head_sources'].items() if source.get('derivation')}
     options = sorted(titles(facts, prior_titles), key=lambda t: -t[0])
     for value, title, used, rest, plural in options:
-        available = facts['features'].keys() - used
+        available = facts['features'].keys() - used - {'winter', 'denim'}
         capacity = min(len(rest), len(available))
-        if winner and (capacity, value + 3) < winner[0][:2]:
+        # Compare optimistic bounds in the same order as the final rank.
+        # When every remaining noun fits, its derived terms are unavoidable.
+        direct = len(set(rest) - expanded)
+        if winner and (capacity, min(0, direct - capacity), value + 3) < winner[0][:3]:
             continue
         for text, slots in groups_for(rest, available, highlights):
             count += 1
@@ -422,9 +459,11 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
             )
             rank = (
                 len(slots),
+                -sum(head in expanded for head, _, _ in slots),
                 value
                 + quality
                 - 2 * repeated
+                - text.count(' pairing ')
                 - 4 * (' '.join(normalized(text).split()[-7:]) in prior_endings),
                 -repeated,
                 text.startswith('This '),
@@ -456,9 +495,11 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
                 'phrase': part,
                 'core_word': word,
                 'sources': source['sources'],
-                'operation': '仅提取大词，来自 ' + source['phrase'],
+                'operation': source.get('derivation', '仅提取大词') + '，来自 ' + source['phrase'],
             }
         )
+    if facts['category'] == 'sweatshirt' and any(n['core_word'] == 'jumper' for n in notes):
+        facts['review_notes'].append('Jumper 用于描述无帽套头版型，请复核英国站用词，未据此推断针织材质')
     if plural:
         facts['review_notes'].append('只有两个独立大词，已使用词库单独收录的单复数各一次，请复核')
     groups = [{'keyword': part, 'text': part, 'attributes': sorted(keys)} for h, part, keys in slots]

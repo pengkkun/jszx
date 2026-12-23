@@ -1,6 +1,6 @@
 {
-  "release_version": "0.10.47",
-  "release_display": "v0.10.47",
+  "release_version": "0.10.48",
+  "release_display": "v0.10.48",
   "edition": "英国女士上衣与外套识图和本地大词分配",
   "entry_script": "PyCharm_直接运行.py",
   "version_check_script": "PyCharm_检查当前版本.py",

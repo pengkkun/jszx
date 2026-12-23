@@ -46,7 +46,7 @@ TYPES = {
     'robe': 'robe',
 }
 TOP_TYPES = {'jumper', 'sweatshirt', 'hoodie', 'blouse', 'shirt', 'tshirt', 'tunic', 'cover_up'}
-BROAD = {'outerwear', 'top', 'knitwear', 'activewear', 'workwear'}
+BROAD = {'outerwear', 'top', 'knitwear', 'activewear', 'workwear', 'casualwear', 'streetwear'}
 # Fact ID -> short front modifier, detail used after a preposition. Each
 # surface form is tied to one fact. No model-generated prose reaches a draft.
 FEATURES = {
@@ -291,6 +291,25 @@ def facts_for(product, obs):
         )
     ):
         available.append('pullover')
+    # UK 'jumper' also describes a closed, unhooded pullover silhouette.
+    # This is not evidence of a knitted construction or fibre.
+    if (
+        kind == 'sweatshirt'
+        and 'pullover' in available
+        and 'hood' in absent
+        and {'long_sleeve', 'rib_cuff', 'rib_hem'} <= keys
+        and not keys & {'hood', 'drawstring', 'plush_hood'}
+    ):
+        available.append('jumper')
+    if kind in TOP_TYPES:
+        if named(r'休闲|\bcasual(?:[ -]?wear)?\b'):
+            available.append('casualwear')
+        if named(r'街头风|街头服|\bstreet[ -]?wear\b'):
+            available.append('streetwear')
+        if 'knit' in keys and 'knitwear' not in available:
+            available.append('knitwear')
+    if kind in {'shirt', 'blouse'} and 'longline' in keys and named(r'长款上衣|长款衬衫|\btunic\b'):
+        available.append('tunic')
     if kind == 'hoodie' and 'full_zip' in keys:
         available += ['jacket', 'outerwear']
     if kind in TOP_TYPES and named(r'运动服|健身|跑步|训练服|\b(?:training|workout|activewear)\b'):
@@ -317,6 +336,8 @@ def facts_for(product, obs):
 
 ALIASES = {
     'outwear': 'outerwear',
+    'casual wear': 'casualwear',
+    'street wear': 'streetwear',
     'hoody': 'hoodie',
     'hoodies': 'hoodie',
     'body warmer': 'bodywarmer',
@@ -356,6 +377,11 @@ def match_heads(rows, facts):
     pool = defaultdict(list)
     eligible = set(facts['eligible'])
     spellings = {}
+    # A style word alone is not a garment name. Only admit a derived
+    # category if both a compatible garment query and its product name agree.
+    expansions = {}
+    if 'casualwear' in eligible:
+        allowed.add('casual')
     for row in rows:
         if row.get('kind') == 'attribute':
             continue
@@ -382,6 +408,12 @@ def match_heads(rows, facts):
         score = 3 * simple + int(row.get('kind') == 'core') + 4 * external
         if external:
             sources = list(dict.fromkeys(['xiyou_system', *sources]))
+        if (
+            'casualwear' in eligible
+            and 'casual' in norm.split()
+            and any(h not in BROAD - {'top'} for h in hits)
+        ):
+            expansions.setdefault('casualwear', []).append((score, phrase, tuple(map(str, sources))))
         if simple and (norm not in spellings or spellings[norm]['weight'] < score):
             spellings[norm] = {'phrase': phrase, 'sources': list(sources[:4]), 'weight': score}
         for head in set(hits):
@@ -390,7 +422,15 @@ def match_heads(rows, facts):
         raise AIError('词库中没有匹配该图示款式的大词，请检查分类或词库')
     selected = {}
     for h in facts['eligible']:
-        if h in pool:
+        if h not in pool and h in expansions:
+            best = min(expansions[h], key=lambda r: (-r[0], len(r[1]), r[1]))
+            selected[h] = {
+                'phrase': best[1],
+                'sources': list(best[2][:4]),
+                'weight': 0,
+                'derivation': '品名标明休闲，结合词库休闲上装短语扩展为风格大词',
+            }
+        elif h in pool:
             best = min(pool[h], key=lambda r: (-r[0], len(r[1]), r[1]))
             selected[h] = {'phrase': best[1], 'sources': list(best[2][:4]), 'weight': best[0]}
     facts['plural_fallback'] = {

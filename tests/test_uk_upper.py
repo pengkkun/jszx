@@ -259,3 +259,63 @@ def test_stand_collar_does_not_alone_imply_pullover():
     assert 'pullover' in facts_for(p, obs)['eligible']
     obs['visible'].append('snap')
     assert 'pullover' not in facts_for(p, obs)['eligible']
+
+
+@pytest.mark.parametrize(
+    'kind,details',
+    [
+        ('shirt', 'point_collar front_buttons long_sleeve curved_hem checked relaxed'),
+        ('blouse', 'v_neck front_buttons long_sleeve relaxed plain curved_hem'),
+    ],
+)
+def test_use_spare_heads_only_when_both_sources_support_style(kind, details):
+    bank = [*BANK, 'womens tops casual']
+    extended = generate(kind, details, TOP, '女士休闲上衣', bank)
+    a, result = extended['assigned'], extended['result']
+    assert len(a['core_words']) == len(set(a['core_words'])) == 4
+    assert 'casualwear' in a['core_words'][2:]
+    info = a['fact_evidence']['head_sources']['casualwear']
+    assert info['derivation'] and info['phrase'] == 'womens tops casual'
+    assert not pair_contract.errors(result['title'], [result['highlight']], a)
+    for name, terms in [
+        ('女士衬衫', bank),
+        ('非休闲上衣', bank),
+        ('女士休闲上衣', BANK + ['Casual', 'casual leggings', 'mens casual tops']),
+    ]:
+        no_style = generate(kind, details, TOP, name, terms)['assigned']
+        assert 'casualwear' not in no_style['fact_evidence']['core_heads']
+        assert len(no_style['core_words']) == 3
+    literal = generate(kind, details, TOP, '女士休闲上衣', bank + ['Casual Wear'])
+    assert 'derivation' not in literal['assigned']['fact_evidence']['head_sources']['casualwear']
+
+
+def test_unhooded_pullover_uses_bank_jumper_without_assuming_wool():
+    p = {'name': '女士套头卫衣', 'selected_keyword_category': TOP}
+    obs = tags('sweatshirt', 'stand_collar long_sleeve rib_hem rib_cuff relaxed drop camo')
+    assert 'jumper' not in facts_for(p, obs)['eligible']
+    obs['absent'] = ['hood', 'front_buttons', 'full_zip']
+    rep = compose(p, rows(), obs, {}, (set(), set(), set()), set())
+    a = rep['assigned']
+    assert 'jumper' in a['core_words'][2:] and len(a['core_words']) == 4
+    assert 'knitwear' not in a['fact_evidence']['eligible']
+    assert 'knit' not in a['fact_evidence']['features']
+    assert a['needs_human_review']
+    obs['visible'].append('zip')
+    assert 'jumper' not in facts_for(p, obs)['eligible']
+
+
+def test_group_search_revisits_pruned_branches_before_losing_a_head(monkeypatch):
+    from app import uk_upper_pair as upper
+
+    def options(head, available):
+        if head == 'first':
+            # Eight shorter/tied entries consume the only key the next head needs.
+            for i in range(8):
+                yield 'A' * 35 + str(i), frozenset({'b'})
+            yield 'Z' * 36, frozenset({'a'})
+        else:
+            yield head * 36, frozenset({head})
+
+    monkeypatch.setattr(upper, 'clauses', options)
+    result = list(upper.groups_for(['first', 'b', 'c'], {'a', 'b', 'c'}, set()))
+    assert result and len(result[0][1]) == 3 and result[0][0].startswith('Z')
