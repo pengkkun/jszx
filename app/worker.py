@@ -305,8 +305,10 @@ class GenerateWorker(QThread):
                 and self.selected_library_ids and len(self.selected_categories)==1):
             from .keyword_index import apply_to_bank
             rows=apply_to_bank(self.store,rows,self.selected_categories[0])
+        from .keyword_semantics import SelectionRules
+        rules = SelectionRules(self.store, self.selected_library_ids or [])
         if not self.use_xiyou_system:
-            return rows
+            return rules.filter_bank(rows)
         from .shared_bank import supplement
         try:
             if len(self.selected_categories) != 1 or self.word_repo is None:
@@ -314,12 +316,12 @@ class GenerateWorker(QThread):
             merged, key, count, status = supplement(rows, self.word_repo, self.selected_categories[0],
                                                      self.fallback_locale)
             self.log.emit(f"西柚 {key} 已加入 {count} 条，合并后 {len(merged)} 条，有效至 {status['expires_at']}")
-            return merged
         except Exception as exc:
             message = f'{exc}。本批仅使用上传词库。'
             self.log.emit(message)
             self.bank_warning.emit(message)
-            return rows
+            merged = rows
+        return rules.filter_bank(merged)
 
     def _process_outerwear(self,sku,members,scoped_bank):
         """Existing task/parent grouping, independent outerwear source + photo review."""

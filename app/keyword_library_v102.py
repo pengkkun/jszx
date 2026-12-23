@@ -102,14 +102,35 @@ def source_workbook(source):
 
 
 
+def _rule_sheets(path):
+    """A recognised filename can also belong to a new flat workbook."""
+    from zipfile import ZipFile
+    from .excel_io import RULE_COLUMNS, clean_header
+    from .sleepwear_sources_v089 import _strings, _sheet_paths, _rows
+
+    with ZipFile(path) as archive:
+        sheets = list(_sheet_paths(archive))
+        strings = _strings(archive)
+        for _, sheet in sheets:
+            _, first = next(_rows(archive, sheet, strings), (0, {}))
+            if any(clean_header(v) in RULE_COLUMNS for v in first.values()):
+                return len(sheets)
+    return 0
+
+
 def read_upload(path):
     """Keep specialised layouts, with a generic fallback for ordinary flat files."""
     from .excel_io import import_keywords
-    from .category_engine_v091 import import_category_keywords
+    from .category_engine_v091 import import_category_keywords, sleepwear_keyword_file
     from .outerwear_sources_v123 import is_outerwear_keyword_file, read_outerwear_bank
     from .winter_category_v101 import is_winter_keyword_file
     excel=Path(path).suffix.lower() in ('.xlsx','.xlsm')
     rows=None
+    rules = 0
+    if excel and (is_winter_keyword_file(path) or is_outerwear_keyword_file(path) or sleepwear_keyword_file(path)):
+        rules = _rule_sheets(path)
+        if rules == 1:
+            return import_keywords(path), True
     if excel and is_winter_keyword_file(path):
         rows,_=winter_workbook_rows(path)
     elif is_outerwear_keyword_file(path):
@@ -117,5 +138,9 @@ def read_upload(path):
     elif excel:
         rows,_=import_category_keywords(path)
     if rows:
+        if rules:
+            # Keep specialist metadata in multi-sheet workbooks and also
+            # honour dedicated user rule columns on any of their sheets.
+            rows.extend(r for r in import_keywords(path) if r.get('subcategory') in ('禁用词','场景词'))
         return rows,False
     return import_keywords(path),excel

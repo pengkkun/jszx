@@ -1,7 +1,7 @@
 {
-  "release_version": "0.10.52",
-  "release_display": "v0.10.52",
-  "edition": "UK 亮点连贯性检查与备选去重",
+  "release_version": "0.10.53",
+  "release_display": "v0.10.53",
+  "edition": "英文词库场景识别、禁用词过滤和陌生词本地建议",
   "entry_script": "PyCharm_直接运行.py",
   "version_check_script": "PyCharm_检查当前版本.py",
   "title_min": 180,

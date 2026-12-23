@@ -29,13 +29,18 @@ FILTERS = {
     'all': '全部原词',
     'heads': '大词汇总',
     'attribute': '含属性词',
+    'scene': '含场景词',
+    'blocked': '禁用词或品牌',
+    'unrelated': '疑似非服装',
+    'hint': '本地分类建议',
     'longtail': '识别为长尾词',
     'pending': '待确认候选',
     'suggested': 'AI 建议',
     'confirmed': '已确认候选',
     'other': '其他',
 }
-CANDIDATES = {'pending', 'suggested', 'confirmed'}
+CANDIDATES = {'pending', 'suggested', 'confirmed', 'hint'}
+ROLE_LABELS = {**MAJOR_LABELS, 'scene': '场景词', 'blocked': '禁用词', 'unrelated': '疑似非服装'}
 
 
 class SuggestionJob(QThread):
@@ -115,12 +120,12 @@ class IndexDialog(QDialog):
         self.ids = ids
         self.job = None
         self.setWindowTitle('英文词库识别与校正')
-        self.resize(1080, 650)
+        self.resize(1180, 680)
         layout = QVBoxLayout(self)
         self.overview = QLabel()
         layout.addWidget(self.overview)
         help_text = QLabel(
-            '按所选源文件统计，原表分类保持不变。候选按英文词根合并，双击可人工分类。AI 建议需人工确认，导入和本地识别不调用模型。'
+            '按所选词库统计，保留原表分类。双击候选可人工分类。本地和 AI 建议均需确认。禁用词、命中品牌和疑似非服装原词不进入批量组装词池。'
         )
         help_text.setWordWrap(True)
         layout.addWidget(help_text)
@@ -130,7 +135,7 @@ class IndexDialog(QDialog):
             self.view.addItem(name, key)
         row.addWidget(self.view)
         self.search = QLineEdit()
-        self.search.setPlaceholderText('搜索原词、大词、属性、释义或来源')
+        self.search.setPlaceholderText('搜索原词、大词、属性、场景、禁用词、判断依据或来源')
         row.addWidget(self.search)
         layout.addLayout(row)
         self.table = QTableWidget()
@@ -169,9 +174,10 @@ class IndexDialog(QDialog):
 
     def reload(self):
         self.rows = index.indexed_rows(self.host.store, self.ids)
-        s = index.summary(self.rows)
+        s = index.semantic_summary(self.rows)
+        self.overview.setWordWrap(True)
         self.overview.setText(
-            f'去重原词 {s["phrases"]}   ·   不同大词 {s["heads"]}   ·   属性 {s["attributes"]}   ·   长尾词 {s["longtails"]}   ·   待确认词根 {s["pending"]}'
+            f'去重原词 {s["phrases"]}   ·   不同大词 {s["heads"]}   ·   属性 {s["attributes"]}   ·   长尾词 {s["longtails"]}   ·   场景 {s["scenes"]}   ·   禁用 {s["blocked"]} 条   ·   疑似非服装 {s["unrelated"]} 条   ·   待确认词根 {s["pending"]}   ·   本地建议 {s["hints"]}'
         )
         self.filter_rows()
 
@@ -186,7 +192,9 @@ class IndexDialog(QDialog):
                     for h in x['heads']:
                         groups[h].append(x)
                 elif x['candidate'] and (
-                    x['state'] == mode or (mode == 'pending' and x['state'] == 'suggested')
+                    (mode == 'hint' and x['hint'])
+                    or x['state'] == mode
+                    or (mode == 'pending' and x['state'] == 'suggested')
                 ):
                     groups[x['candidate']].append(x)
             for key, items in sorted(groups.items(), key=lambda x: (-len(x[1]), x[0])):
@@ -200,6 +208,8 @@ class IndexDialog(QDialog):
                         key,
                         STATES[first['state']],
                         str(len(items)),
+                        index.ROLES.get(first['hint'], ''),
+                        first['reason'],
                         index.ROLES.get(d.get('role'), ''),
                         d.get('major', ''),
                         d.get('head', ''),
@@ -215,13 +225,17 @@ class IndexDialog(QDialog):
                     self.results.append((cells, first))
         else:
             for x in self.rows:
-                if mode != 'all' and not (x['attributes'] if mode == 'attribute' else x['role'] == mode):
+                matches = {'attribute': x['attributes'], 'scene': x['scenes']}
+                if mode != 'all' and not matches.get(mode, x['role'] == mode):
                     continue
                 cells = [
                     x['phrase'],
                     ' / '.join(x['heads']),
                     ' / '.join(x['attributes']),
-                    MAJOR_LABELS.get(x['role'], '待确认'),
+                    ' / '.join(x['scenes']),
+                    ' / '.join(x['blocked']),
+                    ROLE_LABELS.get(x['role'], '待确认'),
+                    x['reason'],
                     x['candidate'],
                     STATES[x['state']],
                     ' / '.join(MAJOR_LABELS.get(r, r) for r in x['roles']),
@@ -242,26 +256,31 @@ class IndexDialog(QDialog):
                 '候选词根',
                 '状态',
                 '原词数',
-                '词类',
+                '本地建议',
+                '判断依据',
+                'AI 或人工',
                 '大类',
                 '标准大词',
                 '释义',
                 '适用款式',
                 '原词示例',
             ]
-            widths = [115, 140, 65, 62, 66, 105, 105, 155]
+            widths = [115, 140, 65, 88, 235, 94, 66, 105, 105, 155]
         else:
             labels = [
                 '原词',
                 '大词词根',
                 '属性词',
+                '场景词',
+                '命中禁用词',
                 '识别词类',
+                '判断依据',
                 '候选词根',
                 '状态',
                 '原表词类',
                 'Excel 来源',
             ]
-            widths = [195, 112, 150, 82, 95, 115, 85]
+            widths = [200, 100, 135, 100, 105, 100, 160, 95, 115, 85]
         self.table.clearContents()
         self.table.setColumnCount(len(labels))
         self.table.setHorizontalHeaderLabels(labels)
@@ -303,7 +322,7 @@ class IndexDialog(QDialog):
             return
         item = rows[0]
         term = item['candidate']
-        dialog = TermEditor(self, term, item.get('decision', {}))
+        dialog = TermEditor(self, term, item.get('decision') or {'role': item['hint'] or 'other'})
         if dialog.exec():
             try:
                 index.confirm(self.host.store, term, dialog.value())

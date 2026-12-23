@@ -1091,19 +1091,19 @@ class MainWindow(QMainWindow):
         paths,_=QFileDialog.getOpenFileNames(self,'选择需要保存的源词库文件','','关键词 (*.xlsx *.xlsm *.csv *.tsv *.txt)')
         if not paths:return
         def do():
-            from .keyword_index import indexed_rows,summary
+            from .keyword_index import indexed_rows,semantic_summary
             totals=[]
             for path in paths:
                 rows,aux=read_upload(path)
                 if aux:
                     self.store.add_auxiliary_references(parse_aux_refs(path))
                 result=self.store.import_keyword_library(path,rows)
-                result.update(summary(indexed_rows(self.store,[result['library_id']])))
+                result.update(semantic_summary(indexed_rows(self.store,[result['library_id']])))
                 totals.append(result)
             return totals
         def done(result):
             self.refresh_everything()
-            lines=[f"{x['file_name']} · 去重 {x['phrases']} 条，大词 {x['heads']} 个，属性 {x['attributes']} 个，长尾 {x['longtails']} 条，待确认 {x['pending']} 个"
+            lines=[f"{x['file_name']} · 去重 {x['phrases']} 条，大词 {x['heads']} 个，属性 {x['attributes']} 个，长尾 {x['longtails']} 条，场景 {x['scenes']} 个，禁用 {x['blocked']} 条，疑似非服装 {x['unrelated']} 条，待确认 {x['pending']} 个，本地建议 {x['hints']} 个"
                    for x in result]
             self.info('源词库导入完成','\n'.join(lines)+
                 '\n点击「词库识别与校正」查看英文词根与原词。分类不代表商品适用性，导入未调用 AI。')

@@ -217,6 +217,10 @@ def _excel_col(index):
     return s
 
 
+RULE_COLUMNS = {'场景词':'scene','scene':'scene','occasions':'scene',
+                '禁用词':'blocked','禁止词':'blocked','blocked_terms':'blocked','blocked_keywords':'blocked'}
+
+
 def import_keywords(path):
     """Import all core-header columns plus existing legacy longtail/attribute grids.
 
@@ -241,6 +245,7 @@ def import_keywords(path):
         # Simple parallel columns also occur without bilingual pairs.
         roles={col:'core' for col in marked}
         explicit={'大词':'core','属性词':'attribute','属性':'attribute','attribute':'attribute',
+                  '场景':'scene',**RULE_COLUMNS,
                   'attributes':'attribute','长尾词':'longtail','longtail':'longtail',
                   'long_tail':'longtail','long_tail_keywords':'longtail'}
         for rownum,values in sparse:
@@ -263,8 +268,9 @@ def import_keywords(path):
                     if not _is_english_phrase(phrase) or core_header(phrase):continue
                     kw=make_keyword(phrase,f'{source}!{_excel_col(col)}{rownum}',
                                     _value(row,volume_col),declared=role)
-                    kw['kind']=kw['major']=role
-                    kw['subcategory']={'core':'核心商品词','attribute':'可核实属性','longtail':'精准长尾'}[role]
+                    kw['kind']=kw['major']={'scene':'attribute','blocked':'other'}.get(role,role)
+                    kw['subcategory']={'core':'核心商品词','attribute':'可核实属性','longtail':'精准长尾',
+                                       'scene':'场景词','blocked':'禁用词'}[role]
                     kw['product_category']=product_category_from_source(source)
                     kw['header_explicit_core']=(role=='core')
                     if kw['normalized']:output.append(kw)
