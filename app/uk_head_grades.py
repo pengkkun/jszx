@@ -94,7 +94,7 @@ def check_used(facts, heads):
     return []
 
 
-def grade_lines(grades, heads):
+def grade_lines(grades, heads, title_count=2):
     """Render positions from the currently displayed draft, including manual edits."""
     if not grades:
         return []
@@ -103,7 +103,7 @@ def grade_lines(grades, heads):
         root = spelling if spelling in grades else family(spelling)
         if root not in grades and root.endswith('s'):
             root = root[:-1]
-        label = f'标题 {i + 1}' if i < 2 else f'亮点 {i - 1}'
+        label = f'标题 {i + 1}' if i < title_count else f'亮点 {i + 1 - title_count}'
         if spelling != root:
             label += f'（{spelling}）'
         positions.setdefault(root, []).append(label)

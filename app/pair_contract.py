@@ -41,7 +41,9 @@ def errors(title, bullets, assigned):
         if tags.get('holiday') in ('christmas', 'halloween') and not all(
                 holiday_present(s, tags) for s in (title, text)):
             result.append('错误：节日款标题和亮点均须包含对应节日词')
-        from . import de_shoes, uk_upper
+        from . import de_shoes, uk_upper, slot_writer
+        if assigned.get('writer_rule_version') == slot_writer.REVISION:
+            result.extend(slot_writer.audit(title, text, facts))
         if assigned.get('writer_rule_version') == de_shoes.REVISION:
             result.extend(de_shoes.audit(title, text, facts))
         if assigned.get('writer_rule_version') == uk_upper.REVISION:

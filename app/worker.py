@@ -206,7 +206,8 @@ class GenerateWorker(QThread):
                 if cat in CATEGORIES or cat in uk_upper.CATEGORIES or cat == de_shoes.CATEGORY:
                     from .uk_vision import observe
                     if cat == de_shoes.CATEGORY:
-                        from .de_shoes import compose, source_heads
+                        from .de_slots import compose
+                        from .de_shoes import source_heads
                         de_shoes.check_name(group)
                         parent = next((m for m in members if m['sku'] == sku), {})
                         group['search_reference'] = (parent.get('attributes') or {}).get('原德语标题', '')

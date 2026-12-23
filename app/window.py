@@ -1568,10 +1568,15 @@ class MainWindow(QMainWindow):
                 heads = [head_of(part) for part in d['title'].split(TITLE_SEPARATOR) + hl.split(', ')]
                 if assign.get('writer_rule_version')==uk_upper.REVISION and not assign.get('manually_edited'):
                     heads = assign['core_words']
-                if len(heads) >= 3 and all(heads):
+                if (assign.get('fact_evidence') or {}).get('slots'):
+                    heads = assign['core_words']
+                    texts.append(f'主长尾大词：{heads[0]}　亮点大词（{len(heads)-1} 组）：' + ' / '.join(heads[1:]))
+                    texts.append('标题属性：' + ' / '.join(sel.get('title_attributes', [])))
+                elif len(heads) >= 3 and all(heads):
                     texts.append(f'标题大词：{heads[0]} / {heads[1]}　亮点大词（{len(heads)-2} 组）：' + ' / '.join(heads[2:]))
                 from .uk_head_grades import grade_lines
-                texts.extend(grade_lines((assign.get('fact_evidence') or {}).get('head_grades'), heads))
+                texts.extend(grade_lines((assign.get('fact_evidence') or {}).get('head_grades'), heads,
+                                         title_count=1 if (assign.get('fact_evidence') or {}).get('slots') else 2))
             for i,t in enumerate(sel.get('tails') or [],1):
                 if t:texts.append(f'长尾{i}：{t}')
             for i,g in enumerate(sel.get('cycle_groups') or [],1):

@@ -163,7 +163,7 @@ class Selection:
             return
         scores = dict(base)
         scores['facts'] = self.confidence + 10 * priority[0] // self.total_heads
-        penalty, issues = _flow(text)
+        penalty, issues = (0, []) if self.context['fact_evidence'].get('slots') else _flow(text)
         scores['natural'] -= penalty
         reuse = self.history.highlight_penalty(text)
         scores['novelty'] -= reuse
@@ -314,7 +314,7 @@ def review_lines(assigned):
         terms = ' / '.join(hit['phrase'] for hit in grade['keywords'])
         lines.append(f"卖点 {i}　{facts['features'][key]}（{grade['grade']}）　"
                      + ('匹配词　' + terms if terms else '按图片描述，词库无直接匹配'))
-    show_flow = review.get('version', 1) >= 2
+    show_flow = review.get('version', 1) >= 2 and not facts.get('slots')
     if show_flow:
         choices = review['shortlist']
         count = len({normalized(c['highlight']) for c in choices})

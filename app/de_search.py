@@ -12,7 +12,7 @@ from .pair_contract import precise_tail
 MODIFIERS = {
     'ohne schnürsenkel': 'slip', 'ohne schnürung': 'slip', 'slip on': 'slip',
     'low top': 'low', 'high top': 'high', 'low': 'low', 'high': 'high',
-    'mesh': 'mesh', 'flach': 'flat', 'chunky': 'chunky', 'mit dicker sohle': 'chunky',
+    'sommer': 'summer', 'leicht': 'light', 'mesh': 'mesh', 'flach': 'flat', 'chunky': 'chunky', 'mit dicker sohle': 'chunky',
     'mit profilsohle': 'tread', 'mit schnürung': 'laces', 'mit reißverschluss': 'zip',
 }
 NOUNS = {'outdoor schuhe', 'outdoorschuhe', 'sneaker', 'sneakers', 'sportschuhe',
@@ -47,7 +47,7 @@ def parse_query(phrase):
     return head, attrs
 
 
-def anchors(rows, facts, reference):
+def anchors(rows, facts, reference, slots=False):
     prior = normalized(reference) + ' '
     found = {}
     for row in rows:
@@ -60,7 +60,7 @@ def anchors(rows, facts, reference):
         head, attrs = parsed
         if head not in facts['core_heads'] or not set(attrs) <= facts['features'].keys():
             continue
-        if head == 'Schuhe' or facts['head_grades'][head]['grade'] == 'B':
+        if not slots and (head == 'Schuhe' or facts['head_grades'][head]['grade'] == 'B'):
             continue
         # Preserve actual word boundaries. Low-Top counts as one, Low Top as two.
         source = phrase.title()

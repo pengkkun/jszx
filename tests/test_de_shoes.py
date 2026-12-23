@@ -32,7 +32,7 @@ def shoe_bank(tmp_path):
             1434,
             None,
             None,
-            'Sneaker Herren,Halbschuhe Herren',
+            'Sneaker Herren,Halbschuhe Herren,Slip On Sneaker Herren',
             452,
             None,
             'Falsche Angaben',
@@ -75,7 +75,7 @@ def test_worker_reuses_observation_and_rechecks_edited_german(tmp_path, monkeypa
     obs = {
         'category': 'casual',
         'confidence': 'high',
-        'visible': ['mesh', 'round', 'grooves', 'slip', 'padded', 'low', 'heel_loop', 'flat'],
+        'visible': ['mesh', 'round', 'grooves', 'slip', 'padded', 'low', 'heel_loop', 'flat', 'heel_panel', 'stitching', 'side_panels'],
     }
     chat = Mock(return_value=json.dumps(obs))
     photo = {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,AA=='}}
@@ -102,16 +102,18 @@ def test_worker_reuses_observation_and_rechecks_edited_german(tmp_path, monkeypa
         assert a['fact_evidence']['attribute_grades']['mesh']['keywords'][0]['phrase'] == 'Mesh'
         for candidate in a['quality_review']['shortlist']:
             assert all(len(t.split()) >= 4 for t in candidate['title'].split(' - '))
-            assert 'Schlupfschuhe' in candidate['title']
+            assert candidate['title'].startswith('Slip On Sneaker Herren ')
+            assert ' - ' not in candidate['title']
         old_title = 'Schlupfschuhe für Herren - Freizeitschuhe mit Obermaterial in Mesh-Optik'
-        assert any('至少四个词' in e for e in pair_contract.errors(old_title, d['bullets'], a))
+        assert pair_contract.errors(old_title, d['bullets'], a)
+        assert a['selected_composition']['tails'] == ['Slip On Sneaker Herren']
         assert not pair_contract.errors(d['title'], d['bullets'], a)
-        assert 'Schlupfschuhe' in d['title'] and 'Schnürschuhe' not in a['core_words']
-        assert len(a['core_words']) == len(set(a['core_words'])) == 4
-        assert pair_contract.errors(d['title'].replace('Schlupfschuhe', 'Arbeitsschuhe'), d['bullets'], a)
+        assert 'Sneaker' in d['title'] and 'Schnürschuhe' not in a['core_words']
+        assert len(a['core_words']) == len(set(a['core_words'])) >= 3
+        assert pair_contract.errors(d['title'].replace('Sneaker', 'Arbeitsschuhe'), d['bullets'], a)
         detail_head = a['core_words'][2]
         assert detail_head in d['bullets'][0]
-        assert pair_contract.errors(d['title'], [d['bullets'][0].replace(detail_head, 'Schlupfschuhe')], a)
+        assert pair_contract.errors(d['title'], [d['bullets'][0].replace(detail_head, 'Sneaker')], a)
         assert pair_contract.errors(
             d['title'], [d['bullets'][0].replace(detail_head, 'Wasserdichte ' + detail_head)], a
         )
