@@ -1,3 +1,5 @@
+> 0.10.54 在 de_shoe_bank.py 区分德国男鞋双语表的关键词、场景和竞品资料。DE男士运动鞋由 uk_vision.observe 复用三图缓存机制，单独使用 de_shoes 的提示和标签。GenerateWorker 在识图前检查品名和词库，de_shoes.compose 与 audit 共享词形、属性和文案规则。回归见 tests/test_de_shoes.py。
+
 > 0.10.53 将英文词库索引升级到 VERSION 6。keyword_index.backfill 保存与工作簿无关的识别结果，indexed_rows 按当前所选源词库应用场景、禁用词、人工确认与上下文建议。keyword_semantics.SelectionRules 在 GenerateWorker._batch_bank 合并西柚后过滤，临时建议不写入 keyword_decisions。普通表场景词和禁用词分别保存为属性和其他的子类。详情见 tests/test_keyword_semantics.py。
 
 > 0.10.52 的 uk_quality.Selection 在原有四项大词优先级之后加入亮点句式检查，再比较整套分数。quality_review.version 为 2，旧版按原字段显示。备选只在同一标题下尝试去重，替换前使用 pair_contract.errors 复核，推荐稿与导出路径不变。新增裤装和上装句式对应 uk_grammar.DETAIL_ENDINGS 和 uk_upper_pair.clauses。回归见 tests/test_uk_flow.py。
@@ -12,7 +14,7 @@
 
 # JSZX 无敌标题王 · AI 交接与项目全景说明
 
-> 最后更新：2026-12-23　对应版本：`app/__init__.py` = **0.10.53**
+> 最后更新：2026-12-23　对应版本：`app/__init__.py` = **0.10.54**
 > 本文档面向任何接手本仓库的 AI / 开发者，目标是不依赖历史对话也能理解项目、找到真正生效的代码、按既定规则修改并验证。
 > 规则类结论以**当前代码常量与用户最新口头确认为准**；历史 `README_v*.md` 只记录演进过程，部分长度/结构口径已被 v150 取代，不要直接照搬旧 README 的数字。
 

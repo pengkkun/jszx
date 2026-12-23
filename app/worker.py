@@ -196,14 +196,21 @@ class GenerateWorker(QThread):
         self.store.set_item(self.task_id,sku,'运行中')
         cat = group.get('selected_keyword_category')
         use_v150 = SHORT_PAIR_ENGINE == 'v150' and self.backend != 'kimi'
+        if not use_v150 and cat == 'DE男士运动鞋':
+            return '失败','德国男士运动鞋短标题请使用 DeepSeek 兼容直连'
         if use_v150:
             from .short_pair_v150 import run_tagged_pair, prepare_tags
             from .uk_facts import CATEGORIES
-            from . import uk_upper
+            from . import de_shoes, uk_upper
             try:
-                if cat in CATEGORIES or cat in uk_upper.CATEGORIES:
+                if cat in CATEGORIES or cat in uk_upper.CATEGORIES or cat == de_shoes.CATEGORY:
                     from .uk_vision import observe
-                    if cat in uk_upper.CATEGORIES:
+                    if cat == de_shoes.CATEGORY:
+                        from .de_shoes import compose, source_heads
+                        de_shoes.check_name(group)
+                        if len(source_heads(scoped_bank)) < 3:
+                            return '失败','没有足够的德语鞋类大词，未调用识图'
+                    elif cat in uk_upper.CATEGORIES:
                         from .uk_upper_pair import compose
                     else:
                         from .uk_pair import compose

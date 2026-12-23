@@ -1088,7 +1088,7 @@ class MainWindow(QMainWindow):
         IndexDialog(self,ids).exec()
 
     def on_import_keywords(self):
-        paths,_=QFileDialog.getOpenFileNames(self,'选择需要保存的源词库文件','','关键词 (*.xlsx *.xlsm *.csv *.tsv *.txt)')
+        paths,_=QFileDialog.getOpenFileNames(self,'选择需要保存的源词库文件','','关键词 (*.xlsx *.xlsm *.xls *.csv *.tsv *.txt)')
         if not paths:return
         def do():
             from .keyword_index import indexed_rows,semantic_summary
@@ -1106,8 +1106,8 @@ class MainWindow(QMainWindow):
             lines=[f"{x['file_name']} · 去重 {x['phrases']} 条，大词 {x['heads']} 个，属性 {x['attributes']} 个，长尾 {x['longtails']} 条，场景 {x['scenes']} 个，禁用 {x['blocked']} 条，疑似非服装 {x['unrelated']} 条，待确认 {x['pending']} 个，本地建议 {x['hints']} 个"
                    for x in result]
             self.info('源词库导入完成','\n'.join(lines)+
-                '\n点击「词库识别与校正」查看英文词根与原词。分类不代表商品适用性，导入未调用 AI。')
-        self.launch_background(do,(),done,'导入词库并识别英文关键词')
+                '\n点击「词库识别与校正」查看词根与原词。分类不代表商品适用性，导入未调用 AI。')
+        self.launch_background(do,(),done,'导入词库并识别关键词')
 
     def on_show_matches(self):
         skus=self.selected_product_skus()
@@ -1543,6 +1543,9 @@ class MainWindow(QMainWindow):
             if assign.get('core_words'):
                 from .uk_heads import TITLE_SEPARATOR, head_of
                 from . import uk_upper
+                from . import de_shoes
+                if assign.get('writer_rule_version') == de_shoes.REVISION:
+                    from .de_shoes import head_of
                 if assign.get('writer_rule_version') == uk_upper.REVISION:
                     from .uk_upper import head_of
                     sources = assign['fact_evidence'].get('head_sources', {})

@@ -50,6 +50,9 @@ class History:
 
 
 LINKS = (
+    ' mit ',
+    ' zum ',
+    ' in mesh-optik',
     ' with ',
     ' featuring ',
     ' cut ',
@@ -83,7 +86,7 @@ def _flow(text):
     for sentence in body.split('. '):
         for link in (' with ', ' featuring ', ' for ', ' and '):
             penalty += (4 if link == ' featuring ' else 2) * max(0, sentence.count(link) - 1)
-    if body.count(' with ') >= 3 or body.count(' finished with ') > 1:
+    if body.count(' with ') >= 3 or body.count(' finished with ') > 1 or body.count(' mit ') >= 3:
         issues.append('重复使用相同连接结构')
     for word in (' design', ' style', ' finish'):
         if body.count(word) > 1:

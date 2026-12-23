@@ -1,0 +1,141 @@
+"""DE shoe import, cache, local generation and export contract without network calls."""
+
+import json
+from unittest.mock import Mock
+
+import pytest
+from openpyxl import Workbook
+
+from app import de_shoes as de
+from app import pair_contract, short_pair_v150
+from app.de_shoe_bank import heads
+from app.keyword_index import indexed_rows
+from app.keyword_library_v102 import read_upload
+from app.llm import AIConfig, AIError
+from app.store import Store
+from app.worker import GenerateWorker
+
+
+def shoe_bank(tmp_path):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = '关键词、属性词'
+    sheet.append(['关键词', None, None, None, '属性词', None, '适用情形'])
+    sheet.append(['Sneaker', '运动鞋', 'Schnürschuhe', '系带鞋', 'Mesh', '网面', 'für Outdoor & Alltag'])
+    sheet.append(['Sneakers', '运动鞋', 'Schlupfschuhe', '套脚鞋', 'Leder'])
+    sheet.append(['Freizeitschuhe', '休闲鞋', 'Halbschuhe', '低帮鞋'])
+    sheet.append(['Wanderschuhe', '徒步鞋', 'Arbeitsschuhe', '工作鞋'])
+    sheet = book.create_sheet('节点、关键词、五点、埋词')
+    sheet.append(['节点', None, None, '关键词', None, None, '五点', None, None, '埋词'])
+    sheet.append(
+        [
+            1434,
+            None,
+            None,
+            'Sneaker Herren,Halbschuhe Herren',
+            452,
+            None,
+            'Falsche Angaben',
+            None,
+            None,
+            'Schnürschuhe Herren',
+        ]
+    )
+    sheet = book.create_sheet('西柚找词')
+    sheet.append(
+        ['Sportschuhe Herren', '男运动鞋', None, '2026.1', None, None, None, None, None, 'B00ABC1234']
+    )
+    path = tmp_path / '男士运动鞋词表.xlsx'
+    book.save(path)
+    entries, aux = read_upload(path)
+    assert not aux
+    db = Store(tmp_path / 'local.db')
+    lib = db.import_keyword_library(path, entries)['library_id']
+    return db, lib
+
+
+def test_import_keeps_both_head_columns_and_skips_competitor_copy(tmp_path):
+    db, lib = shoe_bank(tmp_path)
+    assert db.libraries()[0]['writing_category'] == de.CATEGORY
+    rows = {r['phrase']: r for r in indexed_rows(db, [lib])}
+    assert rows['Sneakers']['heads'] == ['Sneaker']
+    assert rows['Schnürschuhe']['heads'] == ['Schnürschuhe']
+    assert 'C2' in rows['Schnürschuhe']['origins']
+    assert rows['Mesh']['attributes'] == ['mesh']
+    assert rows['für Outdoor & Alltag']['scenes'] == ['outdoor', 'alltag']
+    assert 'Falsche Angaben' not in rows and 'B00ABC1234' not in rows
+    assert 'Halbschuhe Herren' in rows and 'Sportschuhe Herren' in rows
+    assert heads('Barfussschuhe und Barfußschuhe') == ['Barfußschuhe']
+    assert heads('Herren-Sneakers') == ['Sneaker']
+
+
+def test_worker_reuses_observation_and_rechecks_edited_german(tmp_path, monkeypatch):
+    db, lib = shoe_bank(tmp_path)
+    db.upsert_products([{'sku': 'P', 'name': '男士运动鞋', 'images': ['a', 'b', 'c', 'd', 'e']}])
+    obs = {
+        'category': 'casual',
+        'confidence': 'high',
+        'visible': ['mesh', 'round', 'grooves', 'slip', 'padded', 'low', 'heel_loop', 'flat'],
+    }
+    chat = Mock(return_value=json.dumps(obs))
+    photo = {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,AA=='}}
+    prep = Mock(return_value=([photo] * 3, ['a', 'e', 'd'], []))
+    monkeypatch.setattr(short_pair_v150, 'chat', chat)
+    monkeypatch.setattr(short_pair_v150, 'prepare_images_for_vision', prep)
+    w = GenerateWorker(
+        db,
+        db.create_task(['P'], 'test'),
+        ['P'],
+        AIConfig(),
+        selected_categories=[de.CATEGORY],
+        selected_library_ids=[lib],
+        mode='short_pair',
+    )
+    bank = w._batch_bank()
+    for cached in (False, True):
+        status, msg = w.process_one('P', bank)
+        assert status == '完成', msg
+        d = db.draft('P')
+        a = d['assigned']
+        assert a['cache_hit'] == cached
+        assert not pair_contract.errors(d['title'], d['bullets'], a)
+        assert 'Schlupfschuhe' in d['title'] and 'Schnürschuhe' not in a['core_words']
+        assert len(a['core_words']) == len(set(a['core_words'])) == 4
+        assert pair_contract.errors(d['title'].replace('Schlupfschuhe', 'Arbeitsschuhe'), d['bullets'], a)
+        assert pair_contract.errors(d['title'], [d['bullets'][0].replace('Sneaker', 'Schlupfschuhe')], a)
+        assert pair_contract.errors(
+            d['title'], [d['bullets'][0].replace('Sneaker', 'Wasserdichte Sneaker')], a
+        )
+    assert prep.call_args.args[0][:3] == ['a', 'e', 'd']
+    assert chat.call_count == 1 and chat.call_args.kwargs['max_attempts'] == 1
+    assert chat.call_args.args[1][0]['content'] == de.PROMPT
+    assert 'Halbschuhe Herren' not in str(chat.call_args.args[1])
+
+
+def test_reject_unverified_features_and_unsafe_sources():
+    obs = de.parse(
+        {
+            'category': 'casual',
+            'confidence': 'high',
+            'visible': ['low', 'laces', 'slip', 'leather', 'waterproof', 'zip'],
+            'absent': ['zip'],
+        }
+    )
+    assert obs['visible'] == ['low']
+    assert not de.source_heads(
+        [{'phrase': x} for x in ['Nike Sneaker', 'Sneaker Damen', 'Laufschuhe Kinder', 'Sportschuhe 42']]
+    )
+    with pytest.raises(AIError):
+        de.parse({})
+    with pytest.raises(AIError):
+        de.facts_for({}, [], dict(obs, confidence='low'))
+    with pytest.raises(AIError):
+        de.facts_for({}, [], dict(obs, category='boot'))
+
+
+@pytest.mark.parametrize(
+    'name', ['男士安全鞋', '女鞋', '儿童运动鞋', '男士高帮短靴', '高尔夫男鞋', '劳保鞋']
+)
+def test_unsupported_categories_are_flagged(name):
+    with pytest.raises(AIError):
+        de.check_name({'name': name})

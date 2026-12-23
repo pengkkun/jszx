@@ -119,7 +119,7 @@ class IndexDialog(QDialog):
         self.host = host
         self.ids = ids
         self.job = None
-        self.setWindowTitle('英文词库识别与校正')
+        self.setWindowTitle('词库识别与校正')
         self.resize(1180, 680)
         layout = QVBoxLayout(self)
         self.overview = QLabel()

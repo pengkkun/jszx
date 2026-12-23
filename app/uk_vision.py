@@ -1,4 +1,4 @@
-"""One visual observation per UK garment parent. No keyword bank or copy is sent."""
+"""One visual observation per UK garment or German shoe parent. No keyword bank or copy is sent."""
 from hashlib import sha256
 import json
 from urllib.parse import urlsplit
@@ -66,15 +66,21 @@ def parse_observation(raw):
 
 
 def observe(cfg, product, members, store):
-    from . import uk_upper
+    from . import de_shoes, uk_upper
     upper = product.get('selected_keyword_category') in uk_upper.CATEGORIES
     system, schema, details, parser, label = (
         (uk_upper.PROMPT, uk_upper.SCHEMA, uk_upper.DETAILS, uk_upper.parse, 'UK上装三图事实识别')
         if upper else (PROMPT, SCHEMA, DETAILS, parse_observation, STAGE))
+    shoes = product.get('selected_keyword_category') == de_shoes.CATEGORY
+    if shoes:
+        system, schema, details, parser, label = (
+            de_shoes.PROMPT, de_shoes.SCHEMA, de_shoes.DETAILS, de_shoes.parse, de_shoes.STAGE)
     selection = winter_three_images(members, product.get('image_representative_sku') or product['sku'])
     urls = selection['candidate_urls'] or product.get('image_candidates') or product.get('images') or []
     # Supplier workbooks often put a size chart in slot 2. Prefer the main and two detail views.
     order = [0, -2, -1] if len(urls) > 3 else []
+    if shoes and len(urls) > 4:
+        order = [0, -1, 3]
     photos, used, failed = engine.prepare_images_for_vision(
         [urls[i] for i in order] + list(urls), target=3, fresh=True)
     if not photos:
@@ -87,7 +93,7 @@ def observe(cfg, product, members, store):
                 selection['representative_sku'], product.get('member_skus'),
                 urlsplit(getattr(cfg, 'base_url', '')).hostname, model, list(urls), used,
                 [sha256(p.get('image_url', {}).get('url', '').encode()).hexdigest() for p in photos]]
-    key = 'uk-photo-' + sha256(json.dumps(identity, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+    key = ('de-shoe-photo-' if shoes else 'uk-photo-') + sha256(json.dumps(identity, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
     obs = store.cached_stage(key)
     cached = bool(obs)
     with collect() as usage:

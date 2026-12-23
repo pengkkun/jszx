@@ -254,7 +254,7 @@ def indexed_rows(store, ids):
     marks = ','.join('?' for _ in ids)
     with store.conn() as c:
         rows = c.execute(
-            f"""SELECT k.id,k.phrase,a.analysis,d.payload,
+            f"""SELECT k.id,k.phrase,a.analysis,d.payload, MAX(li.subcategory LIKE '德语鞋类%') AS shoes,
                        group_concat(DISTINCT li.major) AS roles, group_concat(DISTINCT li.source) AS origins
                   FROM keyword_library_items li JOIN keywords k ON k.id=li.keyword_id
                   JOIN keyword_analysis a ON a.keyword_id=k.id
@@ -277,6 +277,10 @@ def indexed_rows(store, ids):
             if custom['candidate'] != parsed['candidate']:
                 custom['candidate'] = ''
             parsed = custom
+        if row['shoes']:
+            from .de_shoe_bank import analyse as shoe_analysis
+            parsed = shoe_analysis(row['phrase'],roles)
+            decision = None
         x = resolve(parsed, decision, role)
         x['blocked'] = rules.exclusions(row['phrase'])
         x['unrelated'] = unrelated(normalized(row['phrase']))

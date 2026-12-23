@@ -308,6 +308,8 @@ class Store:
         big,small,target=classify_library(file_name,major=clothing_major,minor=clothing_minor)
         digest=workbook_key(path)
         entries=list(entries)
+        if clothing_major is None and clothing_minor is None and entries and entries[0].get('product_category')=='DE男士运动鞋':
+            big,small,target='鞋子','德国男士运动鞋','DE男士运动鞋'
         count=self.upsert_keywords(entries)
         with self.conn() as c:
             original=c.execute('SELECT id FROM keyword_libraries WHERE file_name=? ORDER BY id LIMIT 1',

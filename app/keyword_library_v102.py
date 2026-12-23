@@ -40,6 +40,9 @@ def classify_library(name, *, major=None, minor=None):
         big,child='上衣','上衣'
     else:
         big,child='未分类','待整理'
+    if big=='鞋子' and child=='德国男士运动鞋':
+        from .de_shoes import CATEGORY
+        return big, child, CATEGORY
     if big=='裤子' and child=='保暖裤':target=WINTER_CATEGORY
     elif big=='家居服' and child=='睡衣':
         from .category_engine_v091 import PYJAMAS_CATEGORY
@@ -125,6 +128,11 @@ def read_upload(path):
     from .outerwear_sources_v123 import is_outerwear_keyword_file, read_outerwear_bank
     from .winter_category_v101 import is_winter_keyword_file
     excel=Path(path).suffix.lower() in ('.xlsx','.xlsm')
+    if (excel or Path(path).suffix.lower()=='.xls') and '男士运动鞋' in Path(path).name:
+        from .de_shoe_bank import read_book
+        shoes=read_book(path)
+        if shoes:
+            return shoes,False
     rows=None
     rules = 0
     if excel and (is_winter_keyword_file(path) or is_outerwear_keyword_file(path) or sleepwear_keyword_file(path)):

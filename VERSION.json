@@ -1,7 +1,7 @@
 {
-  "release_version": "0.10.53",
-  "release_display": "v0.10.53",
-  "edition": "英文词库场景识别、禁用词过滤和陌生词本地建议",
+  "release_version": "0.10.54",
+  "release_display": "v0.10.54",
+  "edition": "德国男士运动鞋双词库导入、识图与本地德语短标题亮点",
   "entry_script": "PyCharm_直接运行.py",
   "version_check_script": "PyCharm_检查当前版本.py",
   "title_min": 180,
