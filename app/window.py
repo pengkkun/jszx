@@ -694,6 +694,9 @@ class MainWindow(QMainWindow):
             p=Path(path);self.output_path.setText(str(p.with_name(p.stem+'_AI回填'+p.suffix)))
 
     def on_save_settings(self):
+        if not self.key_edit.text().strip().isascii():
+            self.warn('API Key 格式不正确', '密钥含非 ASCII 字符，请检查粘贴内容。设置尚未保存。')
+            return
         for key,val in {'base_url':self.base_edit.text(),'model':self.model_edit.text(),
                         'vision_model':self.vision_edit.text(),
                         'concurrency':self.concurrent.value(),'demo':int(self.demo_mode.isChecked()),
@@ -1291,6 +1294,9 @@ class MainWindow(QMainWindow):
         mode,backend=mode_backend
         if backend=='deepseek' and (not cfg.api_key or not cfg.model):
             self.warn('AI 服务未配置','请先在「AI 模型设置」填写 API Key 和模型 ID。');return
+        if backend == 'deepseek' and not cfg.api_key.isascii():
+            self.warn('API Key 格式不正确', '密钥含非 ASCII 字符，请在「AI 模型设置」中重新填写。')
+            return
         if not self.store.keywords():
             self.warn('关键词库为空','请先导入关键词，否则无法分配精准长尾词');return
         scope=self.choose_batch_categories(uk_upper=mode=='short_pair' and backend=='deepseek')

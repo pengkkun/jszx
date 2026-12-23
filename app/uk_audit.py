@@ -1,4 +1,5 @@
 """Reparse the final text against the evidence on generation, edit and export."""
+from . import pair_contract
 from .uk_head_grades import check_used
 from .uk_facts import FIXED_HEADS_REVISION, HOLIDAYS, REVISION, compatible
 from .uk_heads import TITLE_SEPARATOR, head_of, thermal_overlap, validate_heads
@@ -25,6 +26,8 @@ def audit(title, highlight, facts, revision=None):
             return ['错误：标题两段长尾须以空格、短横线、空格连接']
         if dynamic and not has_title_connector(title):
             return ['错误：标题须用 for 说明受众或用途，或用 with 引出商品细节']
+        if dynamic and not all(map(pair_contract.precise_tail, tails)):
+            return ['错误：标题每段长尾至少四个词']
         if thermal_overlap(title + ' ' + highlight):
             return ['错误：Thermal 与 Thermals 不能重复使用']
         if not facts.get('core_heads'):

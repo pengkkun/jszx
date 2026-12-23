@@ -1,6 +1,7 @@
 """German men's trainers. Model returns only visible structure, never copy."""
 
 from .llm import AIError
+from .pair_contract import precise_tail
 
 CATEGORY = 'DE男士运动鞋'
 REVISION = 'v150_de_herrenschuhe_1'
@@ -166,6 +167,55 @@ def check_name(product):
         raise AIError('需复核，品名与普通男士运动鞋范围不符')
 
 
+# Attribute evidence comes from the product. Bank hits measure vocabulary
+# support only, never search volume or permission to infer a product claim.
+TERMS = {
+    'mesh': ('mesh', 'netzstoff'),
+    'low': ('low top', 'low', 'halbschuhe'),
+    'high': ('high top', 'knöchelhoch'),
+    'slip': ('slip on', 'schlupfschuhe', 'zum reinschlüpfen'),
+    'laces': ('schnürschuhe', 'schnürung', 'schnürsenkel', 'zum schnüren'),
+    'tread': ('profilsohle', 'profilierte sohle'),
+    'chunky': ('dicke sohle', 'chunky'),
+    'flat': ('flach', 'flache sohle'),
+    'zip': ('reißverschluss',),
+    'perforations': ('lochung', 'perforiert'),
+    'padded': ('gepolstert', 'polsterung'),
+    'heel_loop': ('fersenschlaufe', 'zuglasche'),
+    'textile': ('textil',),
+}
+WEIGHTS = {
+    'mesh': 90, 'slip': 87, 'high': 86, 'low': 78, 'zip': 80,
+    'chunky': 79, 'tread': 76, 'laces': 74, 'perforations': 61,
+    'padded': 57, 'flat': 54, 'heel_loop': 52, 'heel_contrast': 51,
+    'textile': 50, 'elastic_inserts': 49, 'side_panels': 43, 'toe_cap': 41,
+}
+
+
+def attribute_ranking(features, category, rows, pool):
+    from .keywords import normalized
+
+    # Only cite standalone terms or a term paired with a verified noun.
+    phrases = {normalized(r['phrase']): r for r in rows}
+    ranked = {}
+    for key in features:
+        matches = {}
+        for term in TERMS.get(key, ()):
+            for h in ('', *pool):
+                noun = normalized(h)
+                for phrase in (term, term + ' ' + noun, noun + ' ' + term):
+                    for query in (phrase, phrase + ' herren', 'herren ' + phrase):
+                        if query in phrases:
+                            row = phrases[query]
+                            matches[query] = dict(phrase=row['phrase'], sources=row.get('sources', [])[:3])
+        score = WEIGHTS.get(key, 15) + min(12, 4 * len(matches))
+        if (category, key) in {('outdoor', 'tread'), ('casual', 'slip')}:
+            score += 30
+        ranked[key] = dict(score=score, grade='S' if score >= 85 else 'A' if score >= 70
+                           else 'B' if score >= 40 else 'C', keywords=list(matches.values())[:3])
+    return dict(sorted(ranked.items(), key=lambda item: -item[1]['score']))
+
+
 def facts_for(product, rows, obs):
     import re
 
@@ -217,7 +267,17 @@ def facts_for(product, rows, obs):
     if len(pool) < 3:
         raise AIError('需复核，符合当前鞋款的不同德语大词少于三个，请补充词库')
     features = {k: DESCRIPTIONS[k][0] for k in DESCRIPTIONS if k in tags}
+    ranked = attribute_ranking(features, obs['category'], rows, pool)
+    selling = []
+    for key in ranked:
+        if ranked[key]['grade'] != 'C' and not _keys('', [key]) & _keys('', selling):
+            selling.append(key)
+            if len(selling) == 3:
+                break
     return {
+        'category': obs['category'],
+        'attribute_grades': ranked,
+        'selling_points': selling,
         'features': features,
         'head_grades': grades,
         'head_sources': sources,
@@ -226,13 +286,34 @@ def facts_for(product, rows, obs):
     }
 
 
-def _forms(head, features, first=False):
+def _title_forms(head, features, first=False):
+    # Keep each noun attached to a visible feature, even in the audience phrase.
+    adjectives = {'low': 'Niedrige', 'high': 'Hoch geschnittene', 'laces': 'Geschnürte',
+                  'flat': 'Flache', 'slip': 'Schnürsenkellose'}
+    for key in features:
+        if key == IMPLIED.get(head):
+            continue
+        if first and key in adjectives:
+            yield f'{adjectives[key]} {head} für Herren', (key,)
+        details = ['mit ' + d for d in DESCRIPTIONS[key]]
+        if key in SHORT:
+            details.append(SHORT[key])
+        if key == 'mesh':
+            details.append('mit sichtbarer Mesh-Struktur')
+        if key == 'tread':
+            details.append('mit Profil')
+        if key == 'laces':
+            details.append('mit sichtbarer Schnürung')
+        for detail in details:
+            if first:
+                yield f'{head} für Herren {detail}', (key,)
+                yield f'{head} {detail} für Herren', (key,)
+            elif precise_tail(head + ' ' + detail):
+                yield f'{head} {detail}', (key,)
+
+
+def _forms(head, features):
     implied = IMPLIED.get(head)
-    if first:
-        yield head + ' für Herren', ()
-        if head == 'Sneaker' and 'mesh' in features:
-            yield 'Mesh-Sneaker für Herren', ('mesh',)
-        return
     for key in features:
         if key == implied:
             continue
@@ -296,32 +377,88 @@ def _keys(head, attrs):
     return {FAMILY.get(k, k) for k in (*attrs, IMPLIED.get(head)) if k}
 
 
+# Complete clauses let details follow the same pair from toe to heel.
+PREDICATES = {
+    'round': 'sind vorn abgerundet',
+    'toe_cap': 'haben eine aufgesetzte Zehenkappe',
+    'perforations': 'zeigen eine feine Lochung',
+    'mesh': 'zeigen eine Mesh-Struktur',
+    'stitching': 'zeigen sichtbare Nähte',
+    'side_panels': 'haben seitliche Einsätze',
+    'laces': 'lassen sich schnüren',
+    'padded': 'sind am Schaftrand gepolstert',
+    'heel_loop': 'haben eine Zuglasche an der Ferse',
+    'heel_contrast': 'zeigen eine farblich abgesetzte Ferse',
+    'grooves': 'zeigen seitliche Rillen an der Sohle',
+    'flat': 'haben eine flache Sohle',
+    'tread': 'haben eine profilierte Laufsohle',
+}
+
+
+def _sentence_forms(head, features, position, count):
+    if count not in (2, 3):
+        return
+    for key in features:
+        if key not in PREDICATES or key == IMPLIED.get(head):
+            continue
+        if position == 0:
+            yield f'Diese {head} {PREDICATES[key]}', (key,)
+        else:
+            prefix = 'und die' if position == count - 1 else 'die'
+            yield f'{prefix} {head} {PREDICATES[key]}', (key,)
+        if position == count - 1:
+            for other in features:
+                if (other not in PREDICATES or other == IMPLIED.get(head)
+                        or FAMILY.get(key, key) == FAMILY.get(other, other)):
+                    continue
+                if PREDICATES[key].split()[0] != PREDICATES[other].split()[0]:
+                    yield f'und die {head} {PREDICATES[key]} und {PREDICATES[other]}', (key, other)
+
+
 def audit(title, text, facts):
     tails = title.split(' - ')
+    if not all(map(precise_tail, tails)):
+        return ['错误：标题每段长尾至少四个词']
     pool = facts.get('core_heads', [])
     if len(tails) != 2 or not pool or not facts.get('features'):
         return ['错误：缺少德语双长尾或商品依据']
     used = set()
     seen = set()
-    for i, part in enumerate(tails + text.split(', ')):
+    title_keys = set()
+    clauses = text.split(', ')
+    sentence = text.startswith('Diese ')
+    for i, part in enumerate(tails + clauses):
         head = head_of(part)
         if head not in pool or head in seen or head not in facts.get('head_sources', {}):
             return ['错误：德语大词重复、与鞋型不符或没有词库来源']
         forms = (
-            _forms(head, facts['features'], i == 0)
+            _title_forms(head, facts['features'], i == 0)
             if i < 2
             else _clauses(head, facts['features'], ', ' not in text)
         )
+        if i >= 2 and sentence:
+            forms = _sentence_forms(head, facts['features'], i - 2, len(clauses))
         attrs = next((attrs for form, attrs in forms if form == part), None)
         if attrs is None or used & _keys(head, attrs):
             return ['错误：德语鞋款细节重复或缺少识图依据，请使用已核实的句式']
+        if i < 2 and any(k not in WEIGHTS for k in attrs):
+            return ['错误：标题不能仅使用普通鞋款细节']
+        if i < 2:
+            title_keys.update(attrs)
+            title_keys.add(IMPLIED.get(head))
         used.update(_keys(head, attrs))
         seen.add(head)
+    selling = facts.get('selling_points', [])
+    if selling and selling[0] not in title_keys:
+        return ['错误：标题缺少首要卖点 ' + selling[0]]
     return []
 
 
 def _combine(chosen, choices, used):
     count = len(chosen)
+    # Try short forms first for dense highlights and skip all oversized
+    # continuations once even the shortest remaining clauses cannot fit.
+    choices = [sorted(options, key=lambda item: len(item[0])) for options in choices]
     shortest = [min(len(t) for t, _ in options) + 2 for options in choices]
     longest = [max(len(t) for t, _ in options) + 2 for options in choices]
 
@@ -329,7 +466,9 @@ def _combine(chosen, choices, used):
         h = chosen[i]
         for t, attrs in choices[i]:
             size = len(prefix) + len(t) + (2 if prefix else 0)
-            if size + sum(shortest[i + 1 :]) > 125 or size + sum(longest[i + 1 :]) < 110:
+            if size + sum(shortest[i + 1 :]) > 125:
+                break
+            if size + sum(longest[i + 1 :]) < 110:
                 continue
             claim = _keys(h, attrs)
             if claim & keys:
@@ -346,9 +485,16 @@ def _combine(chosen, choices, used):
     yield from visit(0, '', used, [])
 
 
-def _highlights(remaining, features, used):
-    """Search by number of remaining garment nouns; bound by real character space."""
-    from itertools import combinations
+def _highlights(remaining, features, used, reserved):
+    """Bound the number of variants per noun set, after excluding duplicates."""
+    from itertools import combinations, islice
+    from .keywords import normalized
+
+    def variants(chosen, choices):
+        fits = _combine(chosen, choices, used)
+        if reserved:
+            fits = ((t, groups) for t, groups in fits if normalized(t) not in reserved)
+        yield from islice(fits, 48)
 
     for count in range(len(remaining), 0, -1):
         found = False
@@ -359,10 +505,16 @@ def _highlights(remaining, features, used):
             free = [k for k in features if FAMILY.get(k, k) not in used | implicit]
             if len(free) < count:
                 continue
+            if count in (2, 3):
+                sentences = [list(_sentence_forms(h, free, i, count)) for i, h in enumerate(chosen)]
+                if all(sentences):
+                    for result in variants(chosen, sentences):
+                        found = True
+                        yield result
             choices = [list(_clauses(h, free, count == 1)) for h in chosen]
             if not all(choices):
                 continue
-            for result in _combine(chosen, choices, used):
+            for result in variants(chosen, choices):
                 found = True
                 yield result
         if found:
@@ -376,24 +528,23 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     facts = facts_for(product, rows, obs)
     pool = facts['core_heads']
     grades = facts['head_grades']
-    features = facts['features']
     titles = reserved[0]
     contest = uk_quality.Selection(facts, obs, REVISION, titles, highlights)
     primary = [h for h in pool if grades[h]['grade'] == 'S'] or [
         h for h in pool if grades[h]['grade'] == 'A'
     ]
-    focal = next(
-        (key for key in ('mesh', 'perforations', 'tread', 'heel_contrast', 'chunky') if key in features),
-        None,
-    )
-    if obs['category'] == 'casual' and 'heel_contrast' in features and 'perforations' not in features:
-        focal = 'heel_contrast'
+    ranked = facts['attribute_grades']
+    selling = facts['selling_points']
+    if not selling:
+        raise AIError('需复核，只有普通外观细节，缺少可用于标题的核心卖点')
+    prior = {normalized(t) + ' ' for t in titles}
+    openings = {tuple(normalized(t).split()[:3]) for t in titles}
     for first in primary:
-        for left, left_attrs in _forms(first, features, True):
+        for left, left_attrs in _title_forms(first, ranked, True):
             for second in pool:
                 if second == first or second == 'Schuhe':
                     continue
-                for right, attrs in _forms(second, features):
+                for right, attrs in _title_forms(second, ranked):
                     title = left + ' - ' + right
                     if not 65 <= len(title) <= 75 or normalized(title) in titles:
                         continue
@@ -403,23 +554,20 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
                     used.update(_keys(second, attrs))
                     remaining = [h for h in pool if h not in (first, second)]
                     remaining.sort(key=lambda h: (h == 'Schuhe', grades[h]['grade']))
-                    # Prefer the visible upper or closure over minor sole details.
-                    distinctive = 20 if focal in (*attrs, *left_attrs) else 14
-                    if distinctive < 20 and attrs[0] in (
-                        'mesh',
-                        'tread',
-                        'perforations',
-                        'heel_contrast',
-                        'chunky',
-                        'side_panels',
-                    ):
-                        distinctive = 17
-                    if attrs[0] in ('grooves', 'tongue') and not left_attrs:
-                        distinctive = 10
-                    novelty = 10 - contest.history.title_penalty(title)
-                    for text, slots in _highlights(remaining, features, used):
-                        if highlights and normalized(text) in highlights:
-                            continue
+                    # Do not spend either tail on seams, grooves or generic toe shapes.
+                    if any(ranked[k]['grade'] == 'C' for k in (*left_attrs, *attrs)):
+                        continue
+                    covered = set((*left_attrs, *attrs, IMPLIED.get(first), IMPLIED.get(second)))
+                    if selling[0] not in covered:
+                        continue
+                    left_keys = {*left_attrs, IMPLIED.get(first)}
+                    distinctive = sum(w for k, w in zip(selling, (9, 5, 3)) if k in covered)
+                    distinctive += 3 if selling[0] in left_keys else 0
+                    prefix = normalized(left) + ' '
+                    repeated = any(t.startswith(prefix) for t in prior)
+                    novelty = (10 - contest.history.title_penalty(title) - 5 * repeated
+                               - 3 * (tuple(normalized(left).split()[:3]) in openings))
+                    for text, slots in _highlights(remaining, ranked, used, highlights):
                         heads = [first, second] + [h for h, _, _ in slots]
                         priority = (
                             len(heads),
@@ -428,10 +576,12 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
                             sum(grades[h]['grade'] == 'A' for h in heads),
                         )
                         base = {
-                            'search': 20 + min(5, sum(facts['head_sources'][h]['rank'][0] for h in heads)),
+                            'search': 18 + min(5, sum(facts['head_sources'][h]['rank'][0] for h in heads))
+                            + sum(bool(ranked[k]['keywords']) for k in (*left_attrs, *attrs)),
                             'distinctive': distinctive,
                             'novelty': novelty,
                             'natural': 15
+                            - 4 * int(len(slots) > 1 and not text.startswith('Diese '))
                             - 3 * max(0, text.count(' mit ') - 2)
                             - 2 * int('Schuhzunge' in text),
                         }
@@ -441,14 +591,15 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
                             text,
                             base,
                             (
-                                int(bool(left_attrs)),
+                                sum(ranked[k]['score'] for k in (*left_attrs, *attrs)),
                                 int(second in IMPLIED),
+                                -sum(t.count(' und ') for _, t, _ in slots),
                                 sum(len(a) for _, _, a in slots),
                             ),
                             (heads, slots),
                         )
     if not contest.choices:
-        raise AIError('需复核，没有符合长度、大词去重和商品依据的德语组合')
+        raise AIError('需复核，没有同时满足首要卖点、每段至少四词、长度和大词去重的德语组合')
     best = contest.choices[0]
     heads, slots = best.payload
     notes = [
@@ -459,11 +610,15 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         }
         for h in heads
     ]
+    for key in selling:
+        for hit in ranked[key]['keywords'][:1]:
+            notes.append(dict(phrase=hit['phrase'], operation='核心卖点词库匹配：' + key,
+                              sources=hit['sources']))
     assigned = dict(
         writer_rule_version=REVISION,
         selected_keyword_category=CATEGORY,
         backend=backend,
-        strategy='德语男鞋按图筛选，优先独立大词',
+        strategy='德国男鞋先匹配首要卖点，两段各至少四词，再比较独立大词与自然度',
         vision_tags=obs,
         fact_evidence=facts,
         core_words=heads,

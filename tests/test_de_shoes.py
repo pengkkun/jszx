@@ -98,13 +98,22 @@ def test_worker_reuses_observation_and_rechecks_edited_german(tmp_path, monkeypa
         d = db.draft('P')
         a = d['assigned']
         assert a['cache_hit'] == cached
+        assert a['fact_evidence']['selling_points'][:2] == ['slip', 'mesh']
+        assert a['fact_evidence']['attribute_grades']['mesh']['keywords'][0]['phrase'] == 'Mesh'
+        for candidate in a['quality_review']['shortlist']:
+            assert all(len(t.split()) >= 4 for t in candidate['title'].split(' - '))
+            assert 'Schlupfschuhe' in candidate['title']
+        old_title = 'Schlupfschuhe für Herren - Freizeitschuhe mit Obermaterial in Mesh-Optik'
+        assert any('至少四个词' in e for e in pair_contract.errors(old_title, d['bullets'], a))
         assert not pair_contract.errors(d['title'], d['bullets'], a)
         assert 'Schlupfschuhe' in d['title'] and 'Schnürschuhe' not in a['core_words']
         assert len(a['core_words']) == len(set(a['core_words'])) == 4
         assert pair_contract.errors(d['title'].replace('Schlupfschuhe', 'Arbeitsschuhe'), d['bullets'], a)
-        assert pair_contract.errors(d['title'], [d['bullets'][0].replace('Sneaker', 'Schlupfschuhe')], a)
+        detail_head = a['core_words'][2]
+        assert detail_head in d['bullets'][0]
+        assert pair_contract.errors(d['title'], [d['bullets'][0].replace(detail_head, 'Schlupfschuhe')], a)
         assert pair_contract.errors(
-            d['title'], [d['bullets'][0].replace('Sneaker', 'Wasserdichte Sneaker')], a
+            d['title'], [d['bullets'][0].replace(detail_head, 'Wasserdichte ' + detail_head)], a
         )
     assert prep.call_args.args[0][:3] == ['a', 'e', 'd']
     assert chat.call_count == 1 and chat.call_args.kwargs['max_attempts'] == 1

@@ -157,8 +157,8 @@ def allocations(facts):
 def titles(facts, reserved):
     prior_endings = {' '.join(t.split()[-5:]) for t in reserved}
     for first, second, rest, plural in allocations(facts):
-        left = list(title_parts(facts, first, True, plural))
-        right = list(title_parts(facts, second, False))
+        left = [p for p in title_parts(facts, first, True, plural) if pair_contract.precise_tail(p[0])]
+        right = [p for p in title_parts(facts, second, False) if pair_contract.precise_tail(p[0])]
         # Different wording with the same facts leaves the same choices for
         # the highlight. Keep the strongest title for each such state.
         best = {}
@@ -410,6 +410,8 @@ def audit(title, text, facts):
     tails = title.split(TITLE_SEPARATOR)
     if len(tails) != 2 or not has_title_connector(title):
         return ['错误：标题须有两段长尾，以 - 分隔且包含 for 或 with']
+    if not all(map(pair_contract.precise_tail, tails)):
+        return ['错误：标题每段长尾至少四个词']
     parts = tails + text.split(', ')
     heads = [head_of(part) for part in parts]
     plan = next(

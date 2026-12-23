@@ -298,6 +298,12 @@ def review_lines(assigned):
         ' / '.join(f'{LABELS[k]} {assigned["score_breakdown"][k]}/{cap}' for k, cap in CAPS.items()),
         '选稿依据　' + explanation(review),
     ]
+    facts = assigned.get('fact_evidence') or {}
+    for i, key in enumerate(facts.get('selling_points', ()), 1):
+        grade = facts['attribute_grades'][key]
+        terms = ' / '.join(hit['phrase'] for hit in grade['keywords'])
+        lines.append(f"卖点 {i}　{facts['features'][key]}（{grade['grade']}）　"
+                     + ('匹配词　' + terms if terms else '按图片描述，词库无直接匹配'))
     show_flow = review.get('version', 1) >= 2
     if show_flow:
         choices = review['shortlist']

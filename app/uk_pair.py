@@ -5,7 +5,7 @@ from typing import NamedTuple
 import re
 from functools import lru_cache
 
-from . import uk_head_grades, uk_quality
+from . import pair_contract, uk_head_grades, uk_quality
 from .keywords import normalized
 from .llm import AIError
 from .uk_facts import REVISION, HERO, HOLIDAYS, LEXICON, compatible, facts_for, nouns
@@ -144,7 +144,7 @@ def _title_beam(parts, facts, pool, signals, reserved, *, exhaustive=False):
     heroes = HERO.intersection(facts['features'])
     emphasis = heroes - {'fleece','plush','knit'}
     holiday = HOLIDAYS.intersection(heroes)
-    first, second = [[(t, k, h, _anchor(t, pool)) for t,k,h in side] for side in parts]
+    first, second = [[(t, k, h, _anchor(t, pool)) for t,k,h in side if pair_contract.precise_tail(t)] for side in parts]
     for a, left, head, source_a in first:
         for b, right, other, source_b in second:
             if not (source_a or source_b) or left & right or not 65 <= len(a)+len(b)+len(TITLE_SEPARATOR) <= 75:

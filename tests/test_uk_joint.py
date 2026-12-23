@@ -297,7 +297,8 @@ def test_dynamic_four_clauses_reparse_and_block_same_head_with_new_modifier():
     no_link = "Women's Faux-Sheer Fleece-Lined Leggings - High-Waisted Slim-Fit Pants"
     assert any('for' in message and 'with' in message
                for message in pair_contract.errors(no_link, [text], a))
-    assert not pair_contract.errors('Faux-Sheer Fleece-Lined Leggings for Women - High-Waisted Slim-Fit Pants', [text], a)
+    too_short = 'Faux-Sheer Fleece-Lined Leggings for Women - High-Waisted Slim-Fit Pants'
+    assert any('至少四个词' in e for e in pair_contract.errors(too_short, [text], a))
     assert not pair_contract.errors("Women's Faux-Sheer Fleece-Lined Leggings - Slim-Fit Pants with a High Waist", [text], a)
     assert pair_contract.errors("Women's Faux-Sheer Fleece-Lined Leggings - Slim-Fit Pants with Pockets", [text], a)
     assert all(len(parse_group(x)[1]) == 1 for x in text.split(', '))

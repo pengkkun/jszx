@@ -3,6 +3,11 @@ import hashlib
 import re
 
 
+def precise_tail(part):
+    # Count whitespace-delimited words. Hyphenated compounds count once.
+    return sum(any(c.isalpha() for c in word) for word in part.split()) >= 4
+
+
 def is_pair(assigned):
     return str((assigned or {}).get('writer_rule_version', '')).startswith(('v142', 'v150'))
 
