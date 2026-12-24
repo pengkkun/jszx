@@ -84,6 +84,8 @@ def create_server(repo, host: str = '127.0.0.1', port: int = 8765, token: str = 
                     else:
                         self._ok({'category': category, 'type': wtype,
                                   'words': self.server.repo.words(category, wtype)})
+                elif path == f'{API_PREFIX}/aba':
+                    self._ok(self.server.repo.aba_board(flat.get('category', '')))
                 elif path == f'{API_PREFIX}/bank':
                     category = flat.get('category', '')
                     if not category:

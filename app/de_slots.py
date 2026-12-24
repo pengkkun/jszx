@@ -338,6 +338,12 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
             if not de_suggestions.verified(q):
                 pending.append(q['original'])
                 continue
+            board = product.get('de_aba', {}).get(term)
+            if board and board['phrase'] == term:
+                q['aba_board'] = board
+            traffic = product.get('de_traffic', {}).get(term)
+            if traffic and traffic['country'] == 'DE' and traffic['phrase'] == term:
+                q['traffic'] = traffic
             fit = sum(3 - i for i, k in enumerate(selling) if k in q['attrs'])
             q['relevance'] = (int(q['head_first']), int(q['head_audience']),
                               int(h != 'Schuhe'), int(q['reference']), fit, int(grades[h]['grade'] == 'S'),

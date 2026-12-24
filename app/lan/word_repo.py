@@ -14,6 +14,9 @@ from .. import xiyou_system as xs
 class WordRepository:
     """Stable interface implemented by local SQLite and HTTP clients."""
 
+    def aba_board(self, category: str) -> dict:
+        return {}
+
     def categories(self) -> list[dict]:
         raise NotImplementedError
 
@@ -81,9 +84,17 @@ class LocalWordRepository(WordRepository):
     def bank_rows(self, category: str) -> list[dict]:
         return xs.kv_bank_rows(self._store, category)
 
+    def aba_board(self, category):
+        from ..de_aba import load
+        return load(self._store, category)
+
 
 class ManagedWordRepository(LocalWordRepository):
     """Only the host owns MCP access. A client can request a missing predefined package."""
+    def refresh_aba(self):
+        from ..de_aba import refresh
+        return refresh(self._store, self._mcp_url)
+
     def __init__(self, db_path, mcp_url):
         from threading import Lock
         super().__init__(db_path)
@@ -170,6 +181,9 @@ class HttpWordRepository(WordRepository):
 
     def categories(self) -> list[dict]:
         return self._request('/api/v1/categories') or []
+
+    def aba_board(self, category):
+        return self._request('/api/v1/aba', {'category': category}) or {}
 
     def status(self, category: str) -> dict:
         return self._request('/api/v1/status', {'category': category}) or {}

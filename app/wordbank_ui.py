@@ -125,4 +125,100 @@ def inspect_bank(window):
 
     buttons.addButton('查看状态', QDialogButtonBox.ButtonRole.ActionRole).clicked.connect(lambda: request(False))
     buttons.addButton('获取词库', QDialogButtonBox.ButtonRole.ActionRole).clicked.connect(lambda: request(True))
+    aba = buttons.addButton('德国男鞋 ABA 周榜', QDialogButtonBox.ButtonRole.ActionRole)
+    aba.clicked.connect(lambda: inspect_aba(window))
+    dialog.exec()
+
+
+def inspect_aba(window):
+    from PySide6.QtWidgets import QTableWidget, QTableWidgetItem, QAbstractItemView, QCheckBox
+    from . import de_aba, de_suggestions, de_traffic
+    try:
+        repo = window.bank_settings.start()
+        board = repo.aba_board(de_aba.CATEGORY)
+    except Exception:
+        window.warn('无法读取周榜', '请检查西柚词库连接，并确认共享主机已更新。')
+        return
+    checks = de_suggestions.load(window.store)
+    ids = [r['id'] for r in window.store.libraries() if r['writing_category'] == de_aba.CATEGORY]
+    uploaded = de_suggestions.uploaded(window.store.keywords_from_libraries(ids, de_aba.CATEGORY)) if ids else {}
+    dialog = QDialog(window)
+    dialog.setWindowTitle('西柚 · 德国男鞋 ABA 周榜')
+    dialog.resize(990, 600)
+    layout = QVBoxLayout(dialog)
+    valid = de_aba.active(board)
+    summary = '尚未保存榜单'
+    if board:
+        summary = f"{board['start']} 至 {board['end']} · 去重 {len(board['rows'])} 条"
+        summary += ' · 优先参与选词' if valid else ' · 已过期，仅供查看'
+    layout.addWidget(QLabel(summary + '　周报结束超过 14 天后停止优先排序。'))
+    layout.addWidget(QLabel('榜单只影响合格双长尾的排序。生成时按当批所选词表、下拉记录和商品证据重新筛选。'))
+    row = QHBoxLayout()
+    layout.addLayout(row)
+    seeds = QComboBox()
+    seeds.addItem('全部大词')
+    seeds.addItems(de_aba.SEEDS)
+    row.addWidget(seeds)
+    query = QLineEdit()
+    query.setPlaceholderText('查找榜单原词')
+    row.addWidget(query)
+    uploaded_only = QCheckBox('只看命中本机上传词表的四词以上原词')
+    row.addWidget(uploaded_only)
+    count = QLabel()
+    row.addWidget(count)
+    table = QTableWidget(0, 6)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setHorizontalHeaderLabels(['ABA 排名', '周搜索量', '德国站原词', '上传词表', '下拉记录', '来源大词'])
+    table.verticalHeader().hide()
+    layout.addWidget(table)
+
+    def display(*_):
+        text = de_suggestions.key(query.text())
+        rows = [r for r in board.get('rows', []) if text in r['phrase']
+                and (not seeds.currentIndex() or seeds.currentText() in r['seeds'])
+                and (not uploaded_only.isChecked() or r['phrase'] in uploaded)]
+        count.setText(f'{len(rows)} 条')
+        table.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            term = r['phrase']
+            values = [f"{r['rank']:,}", f"{r['volume']:,}" if r['volume'] is not None else '未返回',
+                      term, '命中' if term in uploaded else '—', checks.get(term, {}).get('observed', '—'),
+                      ' / '.join(r['seeds'])]
+            for j, value in enumerate(values):
+                cell = QTableWidgetItem(value)
+                cell.setToolTip(' / '.join(uploaded[term]) if j == 3 and term in uploaded else value)
+                table.setItem(i, j, cell)
+        table.resizeColumnsToContents()
+        table.setColumnWidth(2, 330)
+
+    seeds.currentIndexChanged.connect(display)
+    query.textChanged.connect(display)
+    uploaded_only.toggled.connect(display)
+    display()
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+
+    def update(history):
+        if history and not 1 <= len(checks) <= 100:
+            window.warn('原词数量不符', '需要 1–100 条本机下拉记录。')
+            return
+        detail = (f'查询本机已核验的 {len(checks)} 条下拉原词近 52 周的德国站数据。'
+                  if history else f'查询 {len(de_aba.SEEDS)} 个大词，每个最多 {de_aba.MAX_PAGES} 页。')
+        if QMessageBox.question(dialog, '更新西柚数据', detail + '会消耗西柚额度，继续？') != QMessageBox.StandardButton.Yes:
+            return
+        dialog.accept()
+        def done(result):
+            window.info('已更新西柚数据', f'本次消耗 {result[1]} 额度。')
+            inspect_aba(window)
+        if history:
+            window.launch_background(de_traffic.refresh, (window.store, window.bank_settings.secret('XIYOU_MCP_URL'),
+                                     sorted(checks)), done, '查询西柚原词历史')
+        else:
+            window.launch_background(repo.refresh_aba, (), done, '更新西柚 ABA 周榜')
+
+    if window.bank_settings.mode != 'client':
+        for label, history in [('更新周榜（付费）', False), ('更新本机原词历史（付费）', True)]:
+            button = buttons.addButton(label, QDialogButtonBox.ButtonRole.ActionRole)
+            button.clicked.connect(lambda _, h=history: update(h))
     dialog.exec()

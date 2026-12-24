@@ -40,6 +40,7 @@ class GenerateWorker(QThread):
         self.selected_library_ids=list(selected_library_ids or [])
         self.use_xiyou_system=bool(use_xiyou_system)
         self.word_repo=word_repo
+        self.de_aba = {}
         self.mode=mode
         self.backend=backend  # 'deepseek' compatible direct call or 'kimi' hosted agent
         self.kimi_cfg=kimi_cfg
@@ -213,11 +214,13 @@ class GenerateWorker(QThread):
                         group['search_reference'] = (parent.get('attributes') or {}).get('原德语标题', '')
                         if len(source_heads(scoped_bank)) < 3:
                             return '失败','没有足够的德语鞋类大词，未调用识图'
-                        from . import de_suggestions
+                        from . import de_suggestions, de_traffic
                         group['de_suggestions'] = de_suggestions.load(self.store)
                         verified = de_suggestions.uploaded(scoped_bank).keys() & group['de_suggestions'].keys()
                         if len(verified) < 2:
                             return '失败',f'需补词，当前上传词表仅有 {len(verified)} 条已查验的德国站下拉长尾，至少需要两条。未调用识图'
+                        group['de_traffic'] = de_traffic.load(self.store)
+                        group['de_aba'] = self.de_aba
                     else:
                         from .uk_slots import compose
                     from .uk_facts import family_sizes
@@ -332,6 +335,20 @@ class GenerateWorker(QThread):
             rows=apply_to_bank(self.store,rows,self.selected_categories[0])
         from .keyword_semantics import SelectionRules
         rules = SelectionRules(self.store, self.selected_library_ids or [])
+        if self.mode == 'short_pair' and self.selected_categories == ['DE男士运动鞋'] and self.word_repo:
+            from . import de_aba, de_suggestions
+            try:
+                board = self.word_repo.aba_board(de_aba.CATEGORY)
+                self.de_aba = de_aba.active(board)
+                if self.de_aba:
+                    hits = self.de_aba.keys() & de_suggestions.uploaded(rows).keys()
+                    checked = hits & de_suggestions.load(self.store).keys()
+                    self.log.emit(f"西柚 ABA 周榜截至 {board['end']}，共 {len(self.de_aba)} 条，"
+                                  f"命中上传四词以上原词 {len(hits)} 条，其中已查下拉 {len(checked)} 条。")
+                else:
+                    self.log.emit('德国站 ABA 周榜为空或已过期，可在西柚词库管理中更新。')
+            except Exception:
+                self.log.emit('德国站 ABA 周榜不可用，本批按原词及商品证据选词。')
         if not self.use_xiyou_system:
             return rules.filter_bank(rows)
         from .shared_bank import supplement

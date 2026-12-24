@@ -52,7 +52,8 @@ def uploaded(rows):
         if row.get('matched_alias') or row.get('kind') == 'attribute':
             continue
         for placement in row.get('source_file_placements', ()):
-            if placement.get('role') == 'attribute' or not placement.get('source'):
+            if (placement.get('role') == 'attribute' or not placement.get('source')
+                    or placement['source'] == 'xiyou_system'):
                 continue
             term = key(row['phrase'])
             if len(term.split()) >= 4:

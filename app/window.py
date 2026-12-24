@@ -1298,6 +1298,9 @@ class MainWindow(QMainWindow):
                 failure = '失败时停止实验。' if experiment else '失败时提示并仅使用上传词库。'
                 sys_status.setText(f'西柚分库：{key[:2]} → {key[2:]}。确认生成后先查库，空库或满 30 天时'
                                    f'自动查询 {len(seeds_for(key))} 页，消耗主机额度。{failure}')
+                if key == 'DE男士运动鞋' and uk_upper and not experiment:
+                    sys_status.setText('德国男鞋默认优先采用已存 ABA 周榜的合格原词，读取榜单免费。'
+                                       '勾选后另加普通西柚词库。' + sys_status.text())
             except ValueError as exc:
                 sys_chk.setEnabled(False)
                 sys_status.setText(str(exc))
@@ -1394,12 +1397,16 @@ class MainWindow(QMainWindow):
                 self.warn('Kimi 配置不完整',str(exc));return
         label=label+' | '+', '.join(selected_categories)+' | '+str(len(selected_library_ids))+'份源词库'+(' | 含西柚系统词库' if use_xiyou_system else '')
         repo = None
-        if use_xiyou_system:
+        read_board = (selected_categories == ['DE男士运动鞋'] and mode == 'short_pair'
+                      and backend == 'deepseek')
+        if use_xiyou_system or read_board:
             try:
                 repo = self.bank_settings.start()
             except (OSError, ValueError) as exc:
-                self.warn('请检查西柚与局域网设置', str(exc))
-                return
+                if use_xiyou_system:
+                    self.warn('请检查西柚与局域网设置', str(exc))
+                    return
+                self.warn('无法读取 ABA 周榜', '本批仅使用已上传的词库和已核实的下拉原词。')
         task_id=self.store.create_task(skus,label)
         self.worker=GenerateWorker(self.store,task_id,skus,cfg,force,parent=self,
                                    selected_categories=selected_categories,fallback_locale=default_locale,
