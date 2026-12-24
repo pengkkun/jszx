@@ -144,6 +144,33 @@ def test_reject_unverified_features_and_unsafe_sources():
         de.facts_for({}, [], dict(obs, category='boot'))
 
 
+def test_head_first_requires_original_query_order_and_recognises_compound():
+    from app.de_search import anchors
+
+    rows = [{'phrase': p, 'sources': ['bank']} for p in (
+        'Outdoor Schuhe Herren Leicht', 'Leichte Outdoor Schuhe Herren',
+        'Sneaker Herren Ohne Schnürsenkel', 'Slip On Sneaker Herren',
+        'Sneaker Sommer Herren Atmungsaktiv', 'Sneaker Herren Sommer Luftig',
+    )]
+    facts = dict(core_heads=['Outdoorschuhe', 'Sneaker'],
+                 features={'light': True, 'slip': True, 'summer': True})
+    matching = anchors(rows, facts, '', slots=True)
+    assert [(q['original'], q['head_first']) for q in matching] == [
+        ('Outdoor Schuhe Herren Leicht', True), ('Leichte Outdoor Schuhe Herren', False),
+        ('Sneaker Herren Ohne Schnürsenkel', True), ('Slip On Sneaker Herren', False)]
+
+
+def test_supplier_claims_require_positive_evidence():
+    from app.de_slots import named_features
+
+    obs = {'category': 'casual', 'visible': ['mesh'], 'absent': []}
+    assert 'breathable' not in named_features('网面运动鞋', obs)
+    assert 'breathable' not in named_features('网面不透气', obs)
+    assert 'summer' not in named_features('秋季轻便帆布鞋', obs)
+    assert named_features('夏季透气帆布鞋', obs) == {
+        'summer': '夏季', 'breathable': '透气', 'canvas': '帆布'}
+
+
 @pytest.mark.parametrize(
     'name', ['男士安全鞋', '女鞋', '儿童运动鞋', '男士高帮短靴', '高尔夫男鞋', '劳保鞋']
 )

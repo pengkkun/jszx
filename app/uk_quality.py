@@ -307,14 +307,18 @@ def review_lines(assigned):
         lines.append(f'通过商品证据筛选的四词以上搜索词　{len(available)} 条')
         if query.get('reference'):
             lines.append('与本款自建标题开头一致')
+        if 'head_first' in query:
+            lines.append('核心词开头 · 词库原序' if query['head_first'] else
+                         '其他词序 · 未找到能按核心词开头且满足整套要求的词库原词，请复核')
         if query.get('position'):
             lines.append(f"西柚同类词库顺序　{query['position']}（非搜索量）")
     facts = assigned.get('fact_evidence') or {}
     for i, key in enumerate(facts.get('selling_points', ()), 1):
         grade = facts['attribute_grades'][key]
         terms = ' / '.join(hit['phrase'] for hit in grade['keywords'])
+        source = '品名依据「' + grade['supplier'] + '」　' if grade.get('supplier') else '图片依据　'
         lines.append(f"卖点 {i}　{facts['features'][key]}（{grade['grade']}）　"
-                     + ('匹配词　' + terms if terms else '按图片描述，词库无直接匹配'))
+                     + source + ('匹配词　' + terms if terms else '词库无直接匹配'))
     slots = facts.get('slots')
     show_flow = review.get('version', 1) >= 2 and (not slots or 'descriptions' in slots)
     if show_flow:

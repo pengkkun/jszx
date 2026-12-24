@@ -41,9 +41,13 @@ Ignore charts. Name is a hint only. Use only features visible on the actual shoe
 Return just a flat JSON object with category (one enum), confidence (one enum), visible (array of exact
 feature IDs), absent (array of clearly contradicted IDs), evidence (one short sentence about structure).
 Choose outdoor for rugged outdoor shoes, sneaker for athletic trainers, casual for casual low shoes, boot
-for boots, other if not shoes. Report all clearly visible features, including toe, closure, sole, heel and
+for boots, other if not shoes. Low-cut trail footwear can be outdoor: look for deep separated lugs with
+protective side or toe overlays. A patterned sole alone is not enough. Describe the supporting details.
+Report all clearly visible features, including toe, closure, sole, heel and
 side details. Laces with no bow still count as laces, not slip. Never infer fibres, gender, colour, safety,
-sport suitability, waterproofing, breathability, slip resistance or comfort. Low confidence for unclear images."""
+sport suitability, waterproofing, breathability, slip resistance or comfort. Low confidence for unclear images.
+Only mark absent when contradicted. Omit anything out of view. Do not mark mesh absent merely because
+fine textile texture is hard to resolve. Never label a laced shoe as slip-on."""
 
 
 def parse(raw):

@@ -36,6 +36,10 @@ def titles(spec, expected=None):
         start = claims(spec, hit['attrs'], head)
         if start is None:
             continue
+        if spec.get('locale') == 'DE':
+            from .de_slots import title_forms
+            yield from title_forms(spec, hit, start)
+            continue
         options = [k for k, detail in spec['details'].items() if spec['families'].get(k, k) not in start
                    and (expected is None or detail in expected)]
         linked = 'descriptions' in spec
@@ -70,6 +74,10 @@ def variants(spec, head, first):
                         for word in words:
                             yield word + ' ' + row['phrase'], [k], row
     descriptions = spec.get('descriptions', {})
+    if spec.get('locale') == 'DE':
+        for a, b in combinations(spec['postfix'], 2):
+            left, right = spec['postfix'][a], spec['postfix'][b]
+            yield f"{noun} {left} und {right.removeprefix('mit ')}", (a, b), None
     for a, b in combinations(descriptions, 2):
         yield f'{noun} with {descriptions[a]} and {descriptions[b]}', (a, b), None
     for key, suffix in spec.get('postfix', {}).items():
@@ -205,10 +213,13 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
         if normalized(title) in prior_titles:
             continue
         relevance = hit['relevance']
-        if 'descriptions' in spec:
+        if 'descriptions' in spec or spec.get('locale') == 'DE':
             prefix = normalized(hit['phrase']) + ' '
             repeats = sum(t.startswith(prefix) for t in prior_titles)
             relevance = (*relevance, -repeats)
+        if spec.get('locale') == 'DE':
+            selling = {spec['families'].get(k, k) for k in facts['selling_points']}
+            relevance = (*relevance, len(used & selling), int(bool({'occasion', 'summer'} & used)))
         value = sum(spec['weights'].get(k, 0) for k in keys)
         rank = (relevance, value, -abs(len(title)-70))
         options.append((rank, title, hit, keys, used))
@@ -250,6 +261,8 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
                            exact=whole, source_kind=kind))
     layout = dict(tails=[hit['phrase']], title_attributes=[spec['details'][k] for k in keys],
                   cycle_groups=cycles)
+    if spec.get('locale') == 'DE':
+        layout['title_suffix'] = best.title[len(hit['phrase']):].strip()
     assigned = dict(writer_rule_version=REVISION, selected_keyword_category=product['selected_keyword_category'],
                     backend=backend, vision_tags=obs, fact_evidence=facts, core_words=[hit['head'], *(g[1] for g in groups)],
                     source_notes=notes, bank_count=len(rows), candidate_count=len(spec['queries']),

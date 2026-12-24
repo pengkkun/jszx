@@ -22,15 +22,19 @@ PREFIX = {'mesh': 'Mesh', 'low': 'Low-Top', 'high': 'High-Top', 'chunky': 'Chunk
           'slip': 'Slip On', 'flat': 'Flache Sohle', 'laces': 'Mit Schnürung',
           'zip': 'Mit Reißverschluss', 'tread': 'Mit Profilsohle', 'textile': 'Textiloptik'}
 WORDS = sorted(NOUNS | MODIFIERS.keys() | {'herren'}, key=len, reverse=True)
+CATALOG_MODIFIERS = {**MODIFIERS, 'leichte': 'light', 'atmungsaktiv': 'breathable', 'luftig': 'breathable'}
+CATALOG_WORDS = sorted(set(WORDS) | CATALOG_MODIFIERS.keys(), key=len, reverse=True)
 
 
-def parse_query(phrase):
+def parse_query(phrase, *, slots=False):
     if not re.fullmatch(r'[a-zA-ZäöüÄÖÜß]+(?:[ -][a-zA-ZäöüÄÖÜß]+)*', phrase):
         return None
     rest = normalized(phrase)
+    words = CATALOG_WORDS if slots else WORDS
+    modifiers = CATALOG_MODIFIERS if slots else MODIFIERS
     head, attrs, audience = '', [], 0
     while rest:
-        term = next((w for w in WORDS if (rest + ' ').startswith(w + ' ')), None)
+        term = next((w for w in words if (rest + ' ').startswith(w + ' ')), None)
         if term is None:
             return None
         rest = rest[len(term):].strip()
@@ -41,7 +45,7 @@ def parse_query(phrase):
                 return None
             head = ALIASES[term]
         else:
-            attrs.append(MODIFIERS[term])
+            attrs.append(modifiers[term])
     if not head or audience != 1 or len(shoes._keys(head, attrs)) != len(attrs) + int(head in shoes.IMPLIED):
         return None
     return head, attrs
@@ -54,7 +58,7 @@ def anchors(rows, facts, reference, slots=False):
         if row.get('kind') == 'attribute':
             continue
         phrase = ' '.join(row['phrase'].split())
-        parsed = parse_query(phrase)
+        parsed = parse_query(phrase, slots=slots)
         if not parsed:
             continue
         head, attrs = parsed
@@ -69,6 +73,14 @@ def anchors(rows, facts, reference, slots=False):
         hit = found.setdefault(key, dict(phrase=source, head=head, attrs=attrs,
                                          reference=prior.startswith(normalized(phrase) + ' '),
                                          sources=[], position=None))
+        if slots:
+            hit['original'] = phrase
+            # Multi-word product names such as Outdoor Schuhe count as a single
+            # head. A modifier preceding the noun is never a head-first hit.
+            terms = normalized(phrase) + ' '
+            opening = next((n for n in NOUNS if ALIASES[n] == head and terms.startswith(n + ' ')), '')
+            hit['head_first'] = bool(opening)
+            hit['head_audience'] = bool(opening and terms.startswith(opening + ' herren '))
         hit['sources'] = list(dict.fromkeys([*hit['sources'], *sources]))
         if row.get('xiyou_position'):
             hit['position'] = row['xiyou_position']
