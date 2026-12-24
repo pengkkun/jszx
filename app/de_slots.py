@@ -79,9 +79,15 @@ LONG_DETAILS = {
 }
 
 
+def repeated_terms(first, second):
+    # Compound head aliases alone miss the shared word in Outdoor Schuhe + Schuhe.
+    return (set(normalized(first['phrase']).split()) &
+            set(normalized(second['phrase']).split())) - {'herren'}
+
+
 def compatible_pair(spec, first, second):
     """Require distinct applicable noun families and non-overlapping benefits."""
-    if first['head'] == second['head'] or second['head'] not in spec['nouns']:
+    if first['head'] == second['head'] or any(h['head'] not in spec['nouns'] for h in (first, second)):
         return False
     families = []
     for hit in (first, second):
@@ -91,7 +97,8 @@ def compatible_pair(spec, first, second):
         if not keys:
             return False
         families.append(keys)
-    return families[0].isdisjoint(families[1])
+    return families[0].isdisjoint(families[1]) and not (
+        spec.get('check_shared_words') and repeated_terms(first, second))
 
 
 def fallback_reason(spec, had_pair_title):
@@ -103,7 +110,9 @@ def fallback_reason(spec, had_pair_title):
     if len({q['head'] for q in hits}) == 1:
         return '已核实长尾使用相同品类词'
     if not any(compatible_pair(spec, a, b) for a, b in combinations(hits, 2)):
-        return '不同品类词的长尾仍有卖点重叠'
+        repeated = sorted({w for a, b in combinations(hits, 2) if a['head'] != b['head']
+                           for w in repeated_terms(a, b)})
+        return '不同品类的长尾仍有重复用词或卖点' + ('（' + ' / '.join(repeated) + '）' if repeated else '')
     if not had_pair_title:
         return '双长尾无法同时满足首要卖点和标题长度要求'
     return '双长尾未能同时通过亮点长度、证据和跨款去重检查'
@@ -127,7 +136,7 @@ def _complete(spec, hit, start, prefix, minimum):
 
 
 def keyword_titles(spec, hit, start):
-    if not de_suggestions.verified(hit):
+    if hit.get('secondary_only') or not de_suggestions.verified(hit):
         return
     if spec.get('dual_first'):
         for other in spec['queries']:
@@ -213,10 +222,22 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     facts['named_evidence'] = named
     grades = facts['head_grades']
     ref = product.get('search_reference', '')
-    if {'summer', 'light'} <= named.keys() and 'Schuhe' in grades:
-        grades['Schuhe'].update(grade='B', reason='品名明确夏季和轻便，仅作精确长尾')
+    # Permit the generic noun only inside a complete query backed by these facts.
+    shoe_sets = []
+    if {'summer', 'light'} <= named.keys():
+        shoe_sets.append({'summer', 'light'})
+    if {'breathable', 'light'} <= named.keys() and 'mesh' in features:
+        shoe_sets.append({'breathable', 'light'})
+    if 'slip' in features and not {'laces', 'elastic_laces', 'zip'} & features.keys():
+        shoe_sets.append({'slip'})
+    if shoe_sets and 'Schuhe' in grades:
+        grades['Schuhe'].update(grade='B', reason='仅用于核实过的季节、透气轻便或免系带完整长尾')
         if 'Schuhe' not in facts['core_heads']:
             facts['core_heads'].append('Schuhe')
+    if ('Trekkingschuhe' in grades and obs['category'] == 'outdoor'
+            and 'hiking' in named and 'tread' in features):
+        grades['Trekkingschuhe'].update(grade='A', reason='徒步或登山品名、户外鞋型及纹路底同时确认')
+        facts['core_heads'].append('Trekkingschuhe')
     hits = de_search.anchors(rows, facts, ref, slots=True)
     weights = {k: v['score'] for k, v in facts['attribute_grades'].items()}
     weights.update({k: max(weights.get(k, 0), v) for k, v in {
@@ -245,14 +266,16 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     uploaded = de_suggestions.uploaded(rows)
     for q in hits:
         h = q['head']
-        if h == 'Schuhe' and set(q['attrs']) != {'summer', 'light'}:
+        if h == 'Schuhe' and set(q['attrs']) not in shoe_sets:
             continue
         if precise_tail(q['phrase']):
             if h == 'Halbschuhe':
                 continue
-            if obs['category'] == 'outdoor' and h not in ('Wanderschuhe', 'Outdoorschuhe'):
-                continue
-            if 'luftig' in normalized(q['phrase']).split() and 'mesh' not in features:
+            if obs['category'] == 'outdoor' and h not in ('Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe'):
+                if h != 'Schuhe':
+                    continue
+                q['secondary_only'] = True
+            if {'luftig', 'luftige'} & set(normalized(q['phrase']).split()) and 'mesh' not in features:
                 continue
             term = de_suggestions.key(q['original'])
             if not q['attrs'] or term not in uploaded:
@@ -264,17 +287,19 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
                 continue
             fit = sum(3 - i for i, k in enumerate(selling) if k in q['attrs'])
             q['relevance'] = (int(q['head_first']), int(q['head_audience']),
-                              int(q['reference']), fit, int(grades[h]['grade'] == 'S'),
+                              int(h != 'Schuhe'), int(q['reference']), fit, int(grades[h]['grade'] == 'S'),
                               int(bool(q['position'])), len(q['phrase'].split()))
             for k in q['attrs']:
                 info = facts['attribute_grades'][k]
                 if len(info['keywords']) < 3:
                     info['keywords'].append(dict(phrase=q['original'], sources=q['sources'][:3]))
             queries.append(q)
-        elif h != 'Schuhe':
+        elif h not in ('Schuhe', 'Trekkingschuhe'):
             keywords.append(q)
-    if not queries and pending:
-        raise AIError('需查验 Amazon.de 下拉原词：' + ' / '.join(pending[:6]))
+    if not any(not q.get('secondary_only') for q in queries):
+        if pending:
+            raise AIError('需查验 Amazon.de 下拉原词：' + ' / '.join(pending[:6]))
+        raise AIError('需复核：没有符合商品依据的四词以上主长尾，请补充对应词库和下拉记录')
     facts['pending_suggestions'] = pending
     facts['search_anchors'] = queries
     facts['slots'] = dict(
@@ -288,5 +313,5 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
                  else 'mit ' + v[2].replace(' An Der ', ' an der ')
                  for k, v in WORDS.items() if k in features and v[2]},
         queries=queries, keywords=keywords, weights=weights, required=required,
-        title_only=['Schuhe'])
+        title_only=['Schuhe', 'Trekkingschuhe'], check_shared_words=True)
     return slot_writer.compose(product, rows, obs, meta, reserved, highlights, backend, facts)

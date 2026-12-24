@@ -194,6 +194,26 @@ def test_two_queries_need_separate_evidence_and_different_search_intents():
     assert not compatible_pair(spec, summer, airy)
     assert not compatible_pair(spec, slip, dict(summer, suggestion=None))
     assert not compatible_pair(spec, slip, dict(summer, uploaded_sources=[]))
+    outdoor = lead('Outdoor Schuhe Herren Leicht', 'Outdoorschuhe', 'light')
+    generic = lead('Schuhe Herren Ohne Schnürsenkel', 'Schuhe', 'slip')
+    spec['nouns']['Outdoorschuhe'] = 'Outdoorschuhe'
+    spec['check_shared_words'] = True
+    assert not compatible_pair(spec, outdoor, generic)
+    assert compatible_pair(spec, slip, summer)
+    assert not compatible_pair(spec, slip, dict(summer, head='unknown'))
+
+
+def test_qualified_trekking_and_airiness_queries_preserve_source_order():
+    from app.de_search import anchors
+
+    terms = ('Trekking Schuhe Herren Leicht', 'Leichte Trekking Schuhe Herren',
+             'Leichte Luftige Schuhe Herren', 'Trekking Schuhe Herren Wasserdicht')
+    rows = [dict(phrase=p) for p in terms]
+    facts = dict(core_heads=['Trekkingschuhe', 'Schuhe'], features={'light': True})
+    matches = anchors(rows, facts, '', slots=True)
+    assert [(q['original'], q['head_first']) for q in matches] == [(terms[0], True), (terms[1], False)]
+    facts['features']['breathable'] = True
+    assert [q['original'] for q in anchors(rows, facts, '', slots=True)] == list(terms[:3])
 
 
 def test_highlight_signature_uses_attribute_families_and_ignores_order():

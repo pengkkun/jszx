@@ -22,8 +22,11 @@ PREFIX = {'mesh': 'Mesh', 'low': 'Low-Top', 'high': 'High-Top', 'chunky': 'Chunk
           'slip': 'Slip On', 'flat': 'Flache Sohle', 'laces': 'Mit Schnürung',
           'zip': 'Mit Reißverschluss', 'tread': 'Mit Profilsohle', 'textile': 'Textiloptik'}
 WORDS = sorted(NOUNS | MODIFIERS.keys() | {'herren'}, key=len, reverse=True)
-CATALOG_MODIFIERS = {**MODIFIERS, 'leichte': 'light', 'atmungsaktiv': 'breathable', 'luftig': 'breathable'}
-CATALOG_WORDS = sorted(set(WORDS) | CATALOG_MODIFIERS.keys(), key=len, reverse=True)
+CATALOG_MODIFIERS = {**MODIFIERS, 'leichte': 'light', 'atmungsaktiv': 'breathable',
+                     'luftig': 'breathable', 'luftige': 'breathable'}
+CATALOG_NOUNS = {**{n: ALIASES[n] for n in NOUNS}, 'trekking schuhe': 'Trekkingschuhe',
+                 'trekkingschuhe': 'Trekkingschuhe'}
+CATALOG_WORDS = sorted(CATALOG_NOUNS.keys() | CATALOG_MODIFIERS.keys() | {'herren'}, key=len, reverse=True)
 
 
 def parse_query(phrase, *, slots=False):
@@ -40,10 +43,10 @@ def parse_query(phrase, *, slots=False):
         rest = rest[len(term):].strip()
         if term == 'herren':
             audience += 1
-        elif term in NOUNS:
+        elif term in CATALOG_NOUNS:
             if head:
                 return None
-            head = ALIASES[term]
+            head = CATALOG_NOUNS[term]
         else:
             attrs.append(modifiers[term])
     if not head or audience != 1 or len(shoes._keys(head, attrs)) != len(attrs) + int(head in shoes.IMPLIED):
@@ -78,7 +81,7 @@ def anchors(rows, facts, reference, slots=False):
             # Multi-word product names such as Outdoor Schuhe count as a single
             # head. A modifier preceding the noun is never a head-first hit.
             terms = normalized(phrase) + ' '
-            opening = next((n for n in NOUNS if ALIASES[n] == head and terms.startswith(n + ' ')), '')
+            opening = next((n for n, h in CATALOG_NOUNS.items() if h == head and terms.startswith(n + ' ')), '')
             hit['head_first'] = bool(opening)
             hit['head_audience'] = bool(opening and terms.startswith(opening + ' herren '))
         hit['sources'] = list(dict.fromkeys([*hit['sources'], *sources]))

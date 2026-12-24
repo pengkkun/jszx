@@ -317,6 +317,22 @@ def review_lines(assigned):
                 lines.append(f"长尾 {i} · Amazon.de 下拉查验 {check['observed']} · 配送地 {check['delivery']} · "
                              f"输入「{check['prefix']}」第 {check['rank']} 条「{check['phrase']}」")
             lines.append('下拉位置仅对应此次输入，不代表搜索量。标题按关键词组合，语序评分仅用于亮点。')
+            spec = assigned['fact_evidence'].get('slots') or {}
+            if spec.get('check_shared_words'):
+                from .de_slots import repeated_terms
+                for other in anchors:
+                    if other in leads:
+                        continue
+                    check = other['suggestion']
+                    reason = '仅可作副长尾' if other.get('secondary_only') else '其他候选'
+                    if len(leads) == 1:
+                        shared = repeated_terms(query, other)
+                        if query['head'] == other['head']:
+                            reason = '与主长尾品类相同'
+                        elif shared:
+                            reason = '与主长尾重复 ' + ' / '.join(sorted(shared))
+                    lines.append(f"{reason}　{other['phrase']} · 输入「{check['prefix']}」第 {check['rank']} 条"
+                                 f" · {check['delivery']} · {check['observed']} · {other['uploaded_sources'][0]}")
             pending = assigned['fact_evidence'].get('pending_suggestions', [])
             if pending:
                 lines.append('其他待查下拉的原词（未采用）　' + ' / '.join(pending))
