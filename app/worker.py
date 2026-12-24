@@ -41,6 +41,7 @@ class GenerateWorker(QThread):
         self.use_xiyou_system=bool(use_xiyou_system)
         self.word_repo=word_repo
         self.de_aba = {}
+        self._plan_de_batch = False
         self.mode=mode
         self.backend=backend  # 'deepseek' compatible direct call or 'kimi' hosted agent
         self.kimi_cfg=kimi_cfg
@@ -68,19 +69,24 @@ class GenerateWorker(QThread):
                 test_event('result',status='失败',detail=str(exc)[:700],
                            exception_type=type(exc).__name__)
                 raise
-            if status=='完成':
-                saved=self.store.draft(sku) or {}
-                saved_assigned=saved.get('assigned') or {}
-                if pair_contract.is_pair(saved_assigned):
-                    fresh=pair_contract.errors(saved.get('title'), saved.get('bullets'), saved_assigned)
-                else:
-                    fresh=final_result_issues(saved.get('title',''),saved_assigned,
-                        [] if saved.get('approved') else saved.get('issues') or [])
-                blocking=[x for x in fresh if str(x).startswith('错误：')]
-                if blocking:
-                    status,detail='失败','统一终审未通过：'+blocking[0]
-            test_event('result',status=status,detail=detail)
-            return status,detail
+            if status == '待分配':
+                return status, detail
+            return self._verified_result(sku, status, detail)
+
+    def _verified_result(self, sku, status, detail):
+        if status=='完成':
+            saved=self.store.draft(sku) or {}
+            saved_assigned=saved.get('assigned') or {}
+            if pair_contract.is_pair(saved_assigned):
+                fresh=pair_contract.errors(saved.get('title'), saved.get('bullets'), saved_assigned)
+            else:
+                fresh=final_result_issues(saved.get('title',''),saved_assigned,
+                    [] if saved.get('approved') else saved.get('issues') or [])
+            blocking=[x for x in fresh if str(x).startswith('错误：')]
+            if blocking:
+                status,detail='失败','统一终审未通过：'+blocking[0]
+        test_event('result',status=status,detail=detail)
+        return status,detail
 
     def _process_one(self,sku,kw_rows):
         self.resumable.wait()
@@ -207,7 +213,7 @@ class GenerateWorker(QThread):
                 if cat in CATEGORIES or cat in uk_upper.CATEGORIES or cat == de_shoes.CATEGORY:
                     from .uk_vision import observe
                     if cat == de_shoes.CATEGORY:
-                        from .de_slots import compose
+                        from .de_allocation import Plan
                         from .de_shoes import source_heads
                         de_shoes.check_name(group)
                         parent = next((m for m in members if m['sku'] == sku), {})
@@ -228,6 +234,12 @@ class GenerateWorker(QThread):
                     obs, meta = observe(self.config, group, members, self.store)
                     status = '复用识图缓存' if meta['cache_hit'] else '完成识图'
                     self.log.emit(f"{sku} {status}，同款 {meta['image_count']} 张图，本地组合标题和亮点")
+                    if cat == de_shoes.CATEGORY:
+                        plan = Plan.prepare(group, scoped_bank, obs, meta)
+                        if self._plan_de_batch:
+                            self.log.emit(f'{sku} 有 {plan.pair_count} 种双长尾需求组合，等待跨款分配')
+                            return '待分配', plan
+                        return self._save_de_plan(sku, plan)
                     with self._allocation_lock:
                         highlights = {normalized(d['bullets'][0]) for d in self.store.drafts()
                                       if d['sku'] != sku and d.get('bullets') and
@@ -264,6 +276,18 @@ class GenerateWorker(QThread):
                 return '失败',f'短标题亮点生成失败：{str(exc)[:300]}'
             return self._save_pair(sku, members, rep)
 
+    def _save_de_plan(self, sku, plan):
+        from .de_shoes import CATEGORY
+        from .keywords import normalized
+        with self._allocation_lock:
+            drafts = self.store.drafts()
+            highlights = {normalized(d['bullets'][0]) for d in drafts
+                          if d['sku'] != sku and d.get('bullets')
+                          and (d.get('assigned') or {}).get('selected_keyword_category') == CATEGORY}
+            reserved = self._allocations(CATEGORY, sku, drafts)
+            rep = plan.compose(drafts, sku, reserved, highlights, self.backend)
+            return self._save_pair(sku, self.families[sku], rep)
+
     def _save_pair(self, sku, members, rep):
         old = self.store.draft(sku)
         res=rep.get('result') or {}
@@ -285,7 +309,7 @@ class GenerateWorker(QThread):
             return '完成',f'主体及 {len(members)-1} 个变体共用短标题亮点；{len(issues)} 项人工确认提醒'
         return '失败','短标题亮点未通过基础审核：'+('；'.join(issues[:3]) or '无具体诊断')
 
-    def _allocations(self, category, sku):
+    def _allocations(self, category, sku, drafts=None):
         """Successful saved drafts survive retries. Replacing one's own draft releases its slots."""
         from .keywords import normalized
         from .short_pair_v150 import cross_sku_is_shared_keyword
@@ -293,7 +317,7 @@ class GenerateWorker(QThread):
         from .uk_heads import shared_core_phrase
         from . import uk_upper, slot_writer
         titles, keywords, combos = set(), set(), set()
-        for draft in self.store.drafts():
+        for draft in self.store.drafts() if drafts is None else drafts:
             data = draft.get('assigned') or {}
             if (draft['sku'] == sku or data.get('selected_keyword_category') != category
                     or not str(data.get('writer_rule_version', '')).startswith('v150')
@@ -540,6 +564,40 @@ class GenerateWorker(QThread):
                          f'请在文案审核中查看草稿与诊断；不会覆盖已人工确认的标题。')
         return '完成',f'标题 {len(title)} 字符；需人工审核；错误 0 项；提醒 {len(issues)} 项'
 
+    def _batch_results(self, pool, kw_rows):
+        waiting = {}
+        self._plan_de_batch = (self.mode == 'short_pair' and len(self.skus) > 1
+                               and self.selected_categories == ['DE男士运动鞋'])
+        futures = {pool.submit(self.process_one, sku, kw_rows): sku for sku in self.skus}
+        try:
+            for future in as_completed(futures):
+                sku = futures.pop(future)
+                try:
+                    status, detail = future.result()
+                except Exception as exc:
+                    status, detail = '失败', str(exc)
+                if status == '待分配':
+                    waiting[sku] = detail
+                else:
+                    yield sku, status, detail
+        finally:
+            self._plan_de_batch = False
+        # Allocation must not depend on network completion order. Each success
+        # is audited and saved before its two queries can affect another SKU.
+        for sku in sorted(waiting, key=lambda k: (waiting[k].pair_count, k)):
+            self.resumable.wait()
+            if self.cancelled.is_set() and not self.quota_exhausted.is_set():
+                yield sku, '跳过', '任务已中止'
+                continue
+            with track_task(self.task_id, sku):
+                try:
+                    status, detail = self._save_de_plan(sku, waiting.pop(sku))
+                    status, detail = self._verified_result(sku, status, detail)
+                except Exception as exc:
+                    status, detail = '失败', f'短标题亮点生成失败：{str(exc)[:300]}'
+                    test_event('result', status=status, detail=detail)
+            yield sku, status, detail
+
     def run(self):
         total=len(self.skus);finished=failed=0
         reset_balance_block(self.config)  # a new user-initiated batch may follow a top-up
@@ -547,11 +605,7 @@ class GenerateWorker(QThread):
             kw_rows = self._batch_bank()
             self.log.emit(f'任务 #{self.task_id}：{total} 组主体商品；选用{len(self.selected_library_ids)}份源词库；并发 {self.config.concurrency}；每组独立生成并校验（不按变体重复生成）')
             with ThreadPoolExecutor(max_workers=max(1,min(self.config.concurrency,10))) as pool:
-                futures={pool.submit(self.process_one,sku,kw_rows):sku for sku in self.skus}
-                for f in as_completed(futures):
-                    sku=futures[f]
-                    try: status,detail=f.result()
-                    except Exception as exc: status,detail='失败',str(exc)
+                for sku, status, detail in self._batch_results(pool, kw_rows):
                     if status=='失败':failed+=1
                     if status=='跳过':detail='余额不足，已跳过未开始的商品' if self.quota_exhausted.is_set() else '任务已中止'
                     self.store.set_item(self.task_id,sku,status,detail if status!='完成' else '')

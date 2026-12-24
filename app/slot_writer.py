@@ -257,6 +257,11 @@ def _highlight_options(spec, pool, occupied_heads, used, reserved, combos, wante
 
 
 def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts):
+    return compose_prepared(product['selected_keyword_category'], len(rows), obs, meta,
+                            reserved, prior_highlights, backend, facts)
+
+
+def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts):
     spec = facts['slots']
     if not spec['queries']:
         raise AIError('需复核：没有符合商品依据的四词以上原长尾，请补充对应词库')
@@ -355,9 +360,9 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
                 preferred = spec['sample_layout']['preferred']
                 layout['sample_matches'] = [part for k, part in zip(keys, layout['title_attributes'])
                                             if preferred.get(k) == part]
-    assigned = dict(writer_rule_version=REVISION, selected_keyword_category=product['selected_keyword_category'],
+    assigned = dict(writer_rule_version=REVISION, selected_keyword_category=category,
                     backend=backend, vision_tags=obs, fact_evidence=facts, core_words=[*heads, *(g[1] for g in groups)],
-                    source_notes=notes, bank_count=len(rows), candidate_count=len(spec['queries']),
+                    source_notes=notes, bank_count=bank_count, candidate_count=len(spec['queries']),
                     selected_composition=layout, search_query=hit, strategy='原长尾＋属性插槽',
                     needs_human_review=bool(facts.get('review_notes')),
                     **contest.result(), **meta)

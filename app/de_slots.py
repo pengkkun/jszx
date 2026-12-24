@@ -240,7 +240,10 @@ def search_rank(spec, first, second, repeats):
     # nevertheless win on measured exact-query demand and visible shoe shape.
     return (priority(first, second), int(a['demand']) + int(b['demand']),
             int(a['strong']) + int(b['strong']), len(needs),
-            *first['relevance'][:3], -repeats, int(a['strong']),
+            *first['relevance'][:3],
+            -sum(q.get('prior_intent', 0) for q in (first, second)),
+            -sum(q.get('prior_exact', 0) for q in (first, second)),
+            -repeats, int(a['strong']),
             int(second['head_first']), len(selling), pair_priority(first, second),
             *first['relevance'][3:], *second['relevance'])
 
@@ -335,7 +338,7 @@ def named_features(name, obs):
     return found
 
 
-def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
+def prepare(product, rows, obs):
     facts = de_shoes.facts_for(product, rows, obs)
     name = product.get('name') or ''
     conflict = obs['category'] != 'outdoor' and bool(re.search(r'登山鞋|徒步鞋|wanderschuh', name, re.I))
@@ -478,4 +481,9 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         title_only=['Schuhe', 'Trekkingschuhe'], check_shared_words=True, selling_points=selling)
     for query in queries:
         query['profile'] = query_profile(facts['slots'], query)
+    return facts
+
+
+def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
+    facts = prepare(product, rows, obs)
     return slot_writer.compose(product, rows, obs, meta, reserved, highlights, backend, facts)

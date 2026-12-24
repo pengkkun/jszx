@@ -316,6 +316,9 @@ def review_lines(assigned):
             lines.append('与本款自建标题开头一致')
         if query.get('suggestion'):
             from . import de_aba, de_traffic
+            count = (assigned.get('selected_composition') or {}).get('intent_pair_count')
+            if count is not None:
+                lines.append(f'标题可用的双长尾需求组合　{count} 种，已合并同义词序和属性后缀')
             for i, lead in enumerate(leads, 1):
                 check = lead['suggestion']
                 profile = lead.get('profile')
@@ -323,6 +326,9 @@ def review_lines(assigned):
                     demand = ('命中 ABA 周榜' if lead.get('aba_board') else
                               '有历史搜索量' if profile['demand'] else '仅有词表和下拉依据，未确认搜索量')
                     lines.append(f"长尾 {i} · {' / '.join(profile['needs'])} · {demand}")
+                if 'prior_intent' in lead:
+                    lines.append(f"选词时其他款已用　同一原词 {lead['prior_exact']} 款，"
+                                 f"相同鞋类和需求共 {lead['prior_intent']} 款")
                 lines.append(f"长尾 {i} · Amazon.de 下拉查验 {check['observed']} · 配送地 {check['delivery']} · "
                              f"输入「{check['prefix']}」第 {check['rank']} 条「{check['phrase']}」")
                 lines.append(f"长尾 {i} · 西柚 " + de_aba.describe(lead.get('aba_board')))
@@ -347,6 +353,8 @@ def review_lines(assigned):
                                  f" · {check['delivery']} · {check['observed']} · {other['uploaded_sources'][0]}")
                     if other.get('aba_board'):
                         lines.append('西柚 ' + de_aba.describe(other['aba_board']))
+                    if other.get('prior_intent'):
+                        lines.append(f"该鞋类和需求已用于其他 {other['prior_intent']} 款")
             pending = assigned['fact_evidence'].get('pending_suggestions', [])
             if pending:
                 lines.append('其他待查下拉的原词（未采用）　' + ' / '.join(pending))
