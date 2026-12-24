@@ -55,7 +55,7 @@ NAMED = {
 TITLE_FORMS = {
     'mesh': ('Mesh', 'Mesh-Obermaterial'), 'canvas': ('Canvas',),
     'slip': ('Ohne Schnürsenkel', 'Ohne Schnürung'),
-    'elastic_laces': ('Elastische Schnürsenkel',),
+    'elastic_laces': ('Elastische Schnürsenkel', 'Elastische Senkel'),
     'breathable': ('Atmungsaktiv',), 'light': ('Leicht',),
     'laces': ('Schnürung', 'Schnürsenkel'), 'zip': ('Reißverschluss',),
     'high': ('High-Top',), 'low': ('Low-Top',),
@@ -68,7 +68,7 @@ TITLE_FORMS = {
 }
 
 
-# Dative forms for two details attached to a single highlight noun. These
+# Dative forms for details attached to a single highlight noun. These
 # consume the same evidence keys as the existing compact forms.
 LONG_DETAILS = {
     'elastic_laces': 'elastischen Schnürsenkeln',
@@ -78,6 +78,34 @@ LONG_DETAILS = {
     'heel_panel': 'einer abgesetzten Fersenpartie', 'smooth': 'einer glatten Oberfläche',
     'textile': 'einer textilen Struktur', 'toe_cap': 'einer aufgesetzten Zehenkappe',
 }
+
+
+def single_group(spec, row):
+    """Keep one attested head when all other shoe nouns are used or excluded."""
+    if not row['phrase'].startswith('Herren ') or row['attrs']:
+        return
+    details = spec['extended_details']
+    # Prefer functional features to decorative trim in a one-group highlight.
+    compact = {
+        'flat': 'flacher Sohle', 'tread': 'profilierter Laufsohle',
+        'elastic_laces': 'elastischen Schnürsenkeln', 'padded': 'gepolstertem Schaftrand',
+        'heel_loop': 'einer Zuglasche an der Ferse', 'toe_cap': 'aufgesetzter Zehenkappe',
+        'round': 'abgerundeter Schuhspitze', 'tongue': 'separater Schuhzunge',
+    }
+    choices = [k for k in compact if k in details]
+    for key in spec['selling_points']:
+        for word in spec['modifiers'].get(key, ()):
+            for size in (2, 3):
+                for attrs in combinations(choices, size):
+                    if slot_writer.claims(spec, (key, *attrs), row['head']) is None:
+                        continue
+                    forms = compact if size == 3 else details
+                    a, b, *rest = [forms[k] for k in attrs]
+                    text = f"{word} {row['phrase']} mit {a} und {b}"
+                    if rest:
+                        text += ' sowie ' + rest[0]
+                    if 110 <= len(text) <= 125:
+                        yield text, (key, *attrs), row
 
 
 def point_locations(spec, leads, keys, groups=()):
@@ -168,7 +196,64 @@ def sample_fit(spec, title, keys):
     ending = sample['ending']
     same = bool(ending and keys and keys[-1] in ENDINGS and title.endswith(' ' + ending))
     count = sum(' ' + part + ' ' in ' ' + title + ' ' for k, part in sample['preferred'].items() if k in keys)
-    return int(same), int(bool(keys) and keys[-1] in ENDINGS), count, -int('padded' in keys)
+    return int(same), count
+
+
+# Related facts may be true together, but do not earn two independent
+# purchase needs. In particular, mesh never proves breathability.
+NEEDS = {
+    'mesh': '网面', 'breathable': '透气', 'perforations': '透孔',
+    'low': '低帮', 'high': '高帮', 'slip': '免系带', 'laces': '系带',
+    'elastic_laces': '松紧系带', 'zip': '拉链', 'light': '轻便',
+    'summer': '夏季', 'autumn': '秋季', 'hiking': '徒步', 'canvas': '帆布',
+    'flat': '平底', 'chunky': '厚底', 'tread': '鞋底纹路',
+    'elastic_inserts': '弹性拼接',
+}
+
+
+def _topics(needs):
+    return {'通风' if need in ('网面', '透气', '透孔') else need for need in needs}
+
+
+def query_profile(spec, lead):
+    attrs = list(lead['attrs'])
+    implied = spec['implicit'].get(lead['head'])
+    if implied and implied not in attrs:
+        attrs.append(implied)
+    history = lead.get('traffic') or {}
+    demand = bool(lead.get('aba_board') or (
+        not history.get('expired') and history.get('positive_weeks')))
+    return dict(needs=list(dict.fromkeys(NEEDS[k] for k in attrs if k in NEEDS)),
+                strong=any(spec['weights'].get(k, 0) >= 70 for k in attrs),
+                selling=[k for k in spec['selling_points'] if k in attrs],
+                demand=demand)
+
+
+def search_rank(spec, first, second, repeats):
+    """Compare both complete queries before considering any trailing detail."""
+    from .de_aba import priority
+    from .de_traffic import pair_priority
+    a, b = first['profile'], second['profile']
+    needs = _topics(a['needs'] + b['needs'])
+    selling = set(a['selling']) | set(b['selling'])
+    # Unobserved weeks earn no demand bonus. A form such as Low Top can
+    # nevertheless win on measured exact-query demand and visible shoe shape.
+    return (priority(first, second), int(a['demand']) + int(b['demand']),
+            int(a['strong']) + int(b['strong']), len(needs),
+            *first['relevance'][:3], -repeats, int(a['strong']),
+            int(second['head_first']), len(selling), pair_priority(first, second),
+            *first['relevance'][3:], *second['relevance'])
+
+
+def detail_rank(spec, first, second, keys):
+    """Reward a new fact once, with the actual top selling points first."""
+    covered = _topics(first['profile']['needs'] + second['profile']['needs'])
+    added = _topics(NEEDS[k] for k in keys) - covered
+    selling = spec['selling_points']
+    points = point_locations(spec, [first, second], keys)
+    # Never let two words from the same need outscore two different needs.
+    return (tuple(int(k in points) for k in selling[:2]), len(added),
+            len(points), -len(keys))
 
 
 def _complete(spec, hit, start, prefix):
@@ -268,6 +353,15 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         raise AIError('需复核：品名提及鞋带，图片识别为无系带，未使用冲突的穿脱方式')
     if 'laces' in features and '松紧系带' in name and '非松紧系带' not in name:
         named['elastic_laces'] = '松紧系带'
+    # A side view alone can make a flat shoe look raised. Omit disputed
+    # sole claims instead of replacing one visual inference with another.
+    if '平底' in name and '厚底' not in name and not re.search('(?:非|不|不是|并非)平底', name):
+        if 'chunky' in features:
+            features.pop('chunky')
+            facts['attribute_grades'].pop('chunky', None)
+            facts['review_notes'].append('品名为平底，识图提示厚底，已排除有争议的鞋底厚度。')
+        elif 'flat' in features:
+            named['flat'] = '平底'
     if 'chunky' in features and '厚底' in name and not re.search('(?:非|不|无|并非|不是|没有)厚底', name):
         named['chunky'] = '厚底'
     for k in named:
@@ -296,9 +390,12 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     weights.update({k: max(weights.get(k, 0), v) for k, v in {
         'canvas': 101, 'mesh': 95, 'breathable': 87, 'light': 81,
         'summer': 74, 'casual': 56, 'hiking': 90, 'autumn': 68, 'elastic_laces': 93, 'chunky': 96,
+        'flat': 80,
     }.items() if k in named})
     if 'low' in weights:
         weights['low'] = 32
+    if 'tread' in weights and obs['category'] != 'outdoor':
+        weights['tread'] = min(weights['tread'], 60)
     families = {**de_shoes.FAMILY, 'canvas': 'mesh', 'casual': 'occasion', 'hiking': 'occasion',
                 'elastic_laces': 'laces', 'autumn': 'summer'}
     selling, seen = [], set()
@@ -362,11 +459,15 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     facts['pending_suggestions'] = pending
     facts['search_anchors'] = queries
     forms, layout = sample_layout(ref or '', features)
+    # Only specific, supported product details may complete a new title.
+    # Older drafts keep their own stored forms for edit/export checks.
+    forms = {k: v for k, v in forms.items() if k in NEEDS and
+             (k in selling or weights.get(k, 0) >= 70)}
     facts['slots'] = dict(
         nouns={h: h for h in facts['core_heads']}, implicit=de_shoes.IMPLIED,
         families=families, locale='DE', verified_keywords=True, dual_first=True, type_conflict=conflict,
         extended_details={k: v for k, v in LONG_DETAILS.items() if k in features},
-        title_forms=forms, sample_layout=layout,
+        title_forms=forms, sample_layout=layout, single_group_details=True,
         qualifiers={'Schnürschuhe': 'elastic_laces'} if 'elastic_laces' in features else {},
         details={k: WORDS[k][0] for k in TITLE_FORMS if k in features},
         modifiers={k: [v[1]] for k, v in WORDS.items() if k in features and v[1]},
@@ -375,4 +476,6 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
                  for k, v in WORDS.items() if k in features and v[2]},
         queries=queries, keywords=keywords, weights=weights, required=required,
         title_only=['Schuhe', 'Trekkingschuhe'], check_shared_words=True, selling_points=selling)
+    for query in queries:
+        query['profile'] = query_profile(facts['slots'], query)
     return slot_writer.compose(product, rows, obs, meta, reserved, highlights, backend, facts)

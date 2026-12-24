@@ -318,6 +318,11 @@ def review_lines(assigned):
             from . import de_aba, de_traffic
             for i, lead in enumerate(leads, 1):
                 check = lead['suggestion']
+                profile = lead.get('profile')
+                if profile:
+                    demand = ('命中 ABA 周榜' if lead.get('aba_board') else
+                              '有历史搜索量' if profile['demand'] else '仅有词表和下拉依据，未确认搜索量')
+                    lines.append(f"长尾 {i} · {' / '.join(profile['needs'])} · {demand}")
                 lines.append(f"长尾 {i} · Amazon.de 下拉查验 {check['observed']} · 配送地 {check['delivery']} · "
                              f"输入「{check['prefix']}」第 {check['rank']} 条「{check['phrase']}」")
                 lines.append(f"长尾 {i} · 西柚 " + de_aba.describe(lead.get('aba_board')))
@@ -346,8 +351,12 @@ def review_lines(assigned):
             if pending:
                 lines.append('其他待查下拉的原词（未采用）　' + ' / '.join(pending))
         if 'head_first' in query:
-            lines.append('核心词开头 · 词库原序' if query['head_first'] else
-                         '其他词序 · 未找到能按核心词开头且满足整套要求的词库原词，请复核')
+            if query['head_first']:
+                lines.append('核心词开头 · 词库原序')
+            elif query.get('aba_board') and query.get('reference'):
+                lines.append('保留同款自建标题的榜单原词开头')
+            else:
+                lines.append('其他词序 · 保留上传词库原序，请复核')
         if query.get('position'):
             lines.append(f"西柚同类词库顺序　{query['position']}（非搜索量）")
     facts = assigned.get('fact_evidence') or {}

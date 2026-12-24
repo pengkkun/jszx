@@ -77,6 +77,9 @@ def variants(spec, head, first):
                         for k, detail in spec['descriptions'].items():
                             yield row['phrase'] + ' with ' + detail, [*row['attrs'], k], row
                 elif len(row['phrase'].split()) == 2 and not row['attrs']:
+                    if spec.get('single_group_details'):
+                        from .de_slots import single_group
+                        yield from single_group(spec, row)
                     for k, words in spec['modifiers'].items():
                         for word in words:
                             yield word + ' ' + row['phrase'], [k], row
@@ -268,22 +271,16 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
         if normalized(title) in prior_titles:
             continue
         relevance = hit['relevance']
-        if spec.get('dual_first'):
-            from .de_aba import priority as board_priority
-            if spec.get('selling_points'):
-                from .de_slots import point_locations
-                from .de_traffic import pair_priority
-                points = point_locations(spec, [hit, second] if second else [hit], keys)
-                # Keep the head-first and specific-noun preferences, then reward
-                # exact selling points ahead of softer query tie-breakers.
-                relevance = (*relevance[:3], int(spec['selling_points'][0] in points),
-                             len(points), pair_priority(hit, second), *relevance[3:])
-            relevance = (int(bool(second)), board_priority(hit, second), *relevance,
-                         *(second['relevance'] if second else ()))
-        if 'descriptions' in spec or spec.get('locale') == 'DE':
+        if spec.get('dual_first') or 'descriptions' in spec or spec.get('locale') == 'DE':
             prefix = normalized(hit['phrase']) + ' '
             repeats = sum(t.startswith(prefix) for t in prior_titles)
-            relevance = (*relevance, -repeats)
+            if spec.get('dual_first'):
+                from .de_slots import search_rank, detail_rank
+                if not second:
+                    continue
+                relevance = (search_rank(spec, hit, second, repeats), detail_rank(spec, hit, second, keys))
+            else:
+                relevance = (*relevance, -repeats)
         if spec.get('locale') == 'DE' and not spec.get('selling_points'):
             selling = {spec['families'].get(k, k) for k in facts['selling_points']}
             relevance = (*relevance, len(used & selling), int(bool({'occasion', 'summer'} & used)))
