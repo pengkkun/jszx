@@ -1,8 +1,9 @@
 """Evidence-based German modifiers for one search lead and variable highlight groups."""
 import re
 from itertools import combinations, product
-from . import de_search, de_shoes, slot_writer
+from . import de_search, de_shoes, de_suggestions, slot_writer
 from .keywords import normalized
+from .llm import AIError
 from .pair_contract import precise_tail
 
 # Title slot, inflected plural adjective (if possible), noun detail for a group.
@@ -37,6 +38,8 @@ WORDS = {
     'hiking': ('Wandern', '', ''),
     'breathable': ('Atmungsaktiv', 'Atmungsaktive', ''),
     'canvas': ('Canvas', '', ''),
+    'autumn': ('Herbst', 'Herbstliche', ''),
+    'elastic_laces': ('Elastische Schnürsenkel', '', ''),
 }
 
 # Product name evidence must come from the current supplier name. The old
@@ -44,31 +47,52 @@ WORDS = {
 NAMED = {
     'summer': '夏季|夏日|春夏|夏款', 'light': '轻便|轻盈|轻量',
     'casual': '休闲', 'hiking': '徒步|登山', 'mesh': '网面|网布|网眼',
-    'breathable': '透气', 'canvas': '帆布',
+    'breathable': '透气', 'canvas': '帆布', 'autumn': '秋季|秋款',
 }
 
 # Only features useful for choosing a shoe belong in the title. Decorative
 # seams, eyelets, toe shape etc. remain available for the highlight.
 TITLE_FORMS = {
-    'mesh': ('Mesh', 'mit Mesh-Obermaterial'),
-    'canvas': ('Canvas', 'aus Canvas'),
-    'high': ('High-Top',), 'low': ('Low-Top',),
-    'slip': ('ohne Schnürsenkel', 'zum Hineinschlüpfen'),
+    'mesh': ('Mesh', 'Mesh-Obermaterial'), 'canvas': ('Canvas',),
+    'slip': ('Ohne Schnürsenkel', 'Ohne Schnürung'),
+    'elastic_laces': ('Elastische Schnürsenkel',),
     'breathable': ('Atmungsaktiv',), 'light': ('Leicht',),
-    'laces': ('zum Schnüren', 'mit Schnürung'),
-    'zip': ('mit Reißverschluss',),
-    'chunky': ('mit dicker Sohle',), 'flat': ('mit flacher Sohle',),
-    'tread': ('mit Profilsohle', 'mit profilierter Laufsohle'),
-    'perforations': ('mit Lochmuster',), 'elastic_inserts': ('mit Elastikeinsätzen',),
-    'padded': ('mit gepolstertem Einstieg', 'mit gepolstertem Schaftrand'),
-    'heel_loop': ('mit Fersenschlaufe',),
-    'summer': ('Sommer', 'für den Sommer'),
-    'hiking': ('zum Wandern',), 'casual': ('Freizeit', 'für die Freizeit'),
+    'laces': ('Schnürung', 'Schnürsenkel'), 'zip': ('Reißverschluss',),
+    'high': ('High-Top',), 'low': ('Low-Top',),
+    'chunky': ('Dicke Sohle',), 'flat': ('Flache Sohle',),
+    'tread': ('Profilsohle', 'Profilierte Sohle'),
+    'perforations': ('Lochmuster',), 'elastic_inserts': ('Elastische Einsätze',),
+    'padded': ('Gepolsterter Schaftrand',),
+    'summer': ('Sommer',), 'autumn': ('Herbst',),
+    'hiking': ('Wandern',), 'casual': ('Freizeit',),
 }
 
 
+def keyword_titles(spec, hit, start):
+    """Keep the original query together and append independent search attributes."""
+    if not de_suggestions.verified(hit):
+        return
+    available = [k for k in spec['title_forms'] if spec['families'].get(k, k) not in start]
+    for size in range(2, min(5, len(available)) + 1):
+        for keys in combinations(available, size):
+            used = slot_writer.claims(spec, [*hit['attrs'], *keys], hit['head'])
+            if used is None or not set(spec['required']) <= used:
+                continue
+            if 'low' in keys or ('laces' in keys and 'elastic_laces' in spec['title_forms']):
+                continue
+            if 'summer' in keys and ('hiking' in keys or 'casual' in keys):
+                continue
+            for parts in product(*(spec['title_forms'][k] for k in keys)):
+                title = ' '.join([hit['phrase'], *parts])
+                if 65 <= len(title) <= 75:
+                    yield title, hit, keys, used
+
+
 def title_forms(spec, hit, start):
-    """Render the verified lead untouched. Inflect the details, joining two mit phrases."""
+    if spec.get('verified_keywords'):
+        yield from keyword_titles(spec, hit, start)
+        return
+    # Reconstruct v0.10.61 drafts from their original snapshots for edit/export.
     available = [k for k in spec['title_forms'] if spec['families'].get(k, k) not in start]
     for size in range(1, min(5, len(available)) + 1):
         for keys in combinations(available, size):
@@ -123,8 +147,9 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     # from appearance or harvested from a previous German title.
     named = named_features(name, obs)
     if 'slip' in features and re.search('系带|鞋带', name) and not re.search('无鞋带|免系带', name):
-        from .llm import AIError
         raise AIError('需复核：品名提及鞋带，图片识别为无系带，未使用冲突的穿脱方式')
+    if 'laces' in features and '松紧系带' in name and '非松紧系带' not in name:
+        named['elastic_laces'] = '松紧系带'
     for k in named:
         features.setdefault(k, WORDS[k][0])
     facts['named_evidence'] = named
@@ -138,11 +163,12 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     weights = {k: v['score'] for k, v in facts['attribute_grades'].items()}
     weights.update({k: max(weights.get(k, 0), v) for k, v in {
         'canvas': 101, 'mesh': 95, 'breathable': 87, 'light': 81,
-        'summer': 74, 'casual': 56, 'hiking': 90,
+        'summer': 74, 'casual': 56, 'hiking': 90, 'autumn': 68, 'elastic_laces': 93,
     }.items() if k in named})
     if 'low' in weights:
         weights['low'] = 32
-    families = {**de_shoes.FAMILY, 'canvas': 'mesh', 'casual': 'occasion', 'hiking': 'occasion'}
+    families = {**de_shoes.FAMILY, 'canvas': 'mesh', 'casual': 'occasion', 'hiking': 'occasion',
+                'elastic_laces': 'laces', 'autumn': 'summer'}
     selling, seen = [], set()
     for k in sorted(weights, key=lambda key: -weights[key]):
         score = weights[k]
@@ -157,7 +183,8 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
             seen.add(families.get(k, k))
     facts['selling_points'] = selling
     required = [families.get(k, k) for k in selling[:1]]
-    queries, keywords = [], []
+    queries, keywords, pending = [], [], []
+    uploaded = de_suggestions.uploaded(rows)
     for q in hits:
         h = q['head']
         if h == 'Schuhe' and set(q['attrs']) != {'summer', 'light'}:
@@ -169,7 +196,13 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
                 continue
             if 'luftig' in normalized(q['phrase']).split() and 'mesh' not in features:
                 continue
-            if not q['attrs'] or not q['sources']:
+            term = de_suggestions.key(q['original'])
+            if not q['attrs'] or term not in uploaded:
+                continue
+            q['sources'] = q['uploaded_sources'] = uploaded[term]
+            q['suggestion'] = product.get('de_suggestions', {}).get(term)
+            if not de_suggestions.verified(q):
+                pending.append(q['original'])
                 continue
             fit = sum(3 - i for i, k in enumerate(selling) if k in q['attrs'])
             q['relevance'] = (int(q['head_first']), int(q['head_audience']),
@@ -182,10 +215,13 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
             queries.append(q)
         elif h != 'Schuhe':
             keywords.append(q)
+    if not queries and pending:
+        raise AIError('需查验 Amazon.de 下拉原词：' + ' / '.join(pending[:6]))
+    facts['pending_suggestions'] = pending
     facts['search_anchors'] = queries
     facts['slots'] = dict(
         nouns={h: h for h in facts['core_heads']}, implicit=de_shoes.IMPLIED,
-        families=families, locale='DE',
+        families=families, locale='DE', verified_keywords=True,
         title_forms={k: v for k, v in TITLE_FORMS.items() if k in features},
         details={k: WORDS[k][0] for k in TITLE_FORMS if k in features},
         modifiers={k: [v[1]] for k, v in WORDS.items() if k in features and v[1]},

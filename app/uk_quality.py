@@ -294,9 +294,10 @@ def review_lines(assigned):
     if not review:
         return []
     used, total = review['coverage']
+    labels = dict(LABELS, natural='亮点自然度') if (assigned.get('search_query') or {}).get('suggestion') else LABELS
     lines = [
         f'原稿整套评分 {assigned["score"]}/100　不同大词 {used}/{total}',
-        ' / '.join(f'{LABELS[k]} {assigned["score_breakdown"][k]}/{cap}' for k, cap in CAPS.items()),
+        ' / '.join(f'{labels[k]} {assigned["score_breakdown"][k]}/{cap}' for k, cap in CAPS.items()),
         '选稿依据　' + explanation(review),
     ]
     query = assigned.get('search_query')
@@ -307,6 +308,13 @@ def review_lines(assigned):
         lines.append(f'通过商品证据筛选的四词以上搜索词　{len(available)} 条')
         if query.get('reference'):
             lines.append('与本款自建标题开头一致')
+        if check := query.get('suggestion'):
+            lines.append(f"Amazon.de 下拉查验 {check['observed']} · 配送地 {check['delivery']} · "
+                         f"输入「{check['prefix']}」第 {check['rank']} 条「{check['phrase']}」")
+            lines.append('下拉位置仅对应此次输入，不代表搜索量。标题按关键词组合，语序评分仅用于亮点。')
+            pending = assigned['fact_evidence'].get('pending_suggestions', [])
+            if pending:
+                lines.append('其他待查下拉的原词（未采用）　' + ' / '.join(pending))
         if 'head_first' in query:
             lines.append('核心词开头 · 词库原序' if query['head_first'] else
                          '其他词序 · 未找到能按核心词开头且满足整套要求的词库原词，请复核')

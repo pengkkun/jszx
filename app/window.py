@@ -305,6 +305,7 @@ class MainWindow(QMainWindow):
         self.keyword_query.textChanged.connect(self.refresh_keywords);row.addWidget(self.keyword_query)
         row.addWidget(button('显示全部词库',self.on_reset_keyword_tree))
         row.addWidget(button('词库识别与校正',self.on_review_index))
+        row.addWidget(button('导入德国站下拉记录', self.on_de_suggestions))
         row.addWidget(button('西柚词库管理',lambda: wordbank_ui.inspect_bank(self)))
         row.addWidget(button('西柚与局域网设置',self.configure_bank))
         self.keyword_count=QLabel();row.addWidget(self.keyword_count);outer.addLayout(row)
@@ -1042,6 +1043,18 @@ class MainWindow(QMainWindow):
                 if j in (1,4):entry.setToolTip(value)
                 self.keyword_table.setItem(i,j,entry)
         self.keyword_count.setText(f'显示 {len(kws)} 条｜源词库 {len(ids)} 份')
+
+    def on_de_suggestions(self):
+        from .de_suggestions import import_records
+        path, _ = QFileDialog.getOpenFileName(self, '导入已查验的 Amazon.de 下拉记录', '', 'JSON (*.json)')
+        if not path:
+            return
+        try:
+            total = import_records(self.store, json.loads(Path(path).read_text('utf-8-sig')))
+        except (OSError, ValueError) as exc:
+            self.warn('导入失败', str(exc))
+            return
+        self.info('已保存下拉记录', f'本机共有 {total} 条记录。德国男鞋主长尾仍须匹配本批上传词表。')
 
     def on_move_library(self):
         typ,big,small,lib_id=self.library_tree_selection()

@@ -221,6 +221,9 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
             selling = {spec['families'].get(k, k) for k in facts['selling_points']}
             relevance = (*relevance, len(used & selling), int(bool({'occasion', 'summer'} & used)))
         value = sum(spec['weights'].get(k, 0) for k in keys)
+        if spec.get('verified_keywords'):
+            # Rank search slots before comparing the wording of their highlights.
+            relevance = (*relevance, value)
         rank = (relevance, value, -abs(len(title)-70))
         options.append((rank, title, hit, keys, used))
     memo = {}
@@ -263,6 +266,10 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
                   cycle_groups=cycles)
     if spec.get('locale') == 'DE':
         layout['title_suffix'] = best.title[len(hit['phrase']):].strip()
+        if spec.get('verified_keywords'):
+            from itertools import product as combinations_of_forms
+            layout['title_attributes'] = next(list(parts) for parts in combinations_of_forms(
+                *(spec['title_forms'][k] for k in keys)) if ' '.join(parts) == layout['title_suffix'])
     assigned = dict(writer_rule_version=REVISION, selected_keyword_category=product['selected_keyword_category'],
                     backend=backend, vision_tags=obs, fact_evidence=facts, core_words=[hit['head'], *(g[1] for g in groups)],
                     source_notes=notes, bank_count=len(rows), candidate_count=len(spec['queries']),

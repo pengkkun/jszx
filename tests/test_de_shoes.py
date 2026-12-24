@@ -70,8 +70,11 @@ def test_import_keeps_both_head_columns_and_skips_competitor_copy(tmp_path):
 
 
 def test_worker_reuses_observation_and_rechecks_edited_german(tmp_path, monkeypatch):
+    from app.de_suggestions import import_records
     db, lib = shoe_bank(tmp_path)
-    db.upsert_products([{'sku': 'P', 'name': '男士运动鞋', 'images': ['a', 'b', 'c', 'd', 'e']}])
+    import_records(db, [dict(site='Amazon.de', phrase='slip on sneaker herren',
+                             prefix='slip on sneaker', observed='2025-01-01', delivery='测试', rank=1)])
+    db.upsert_products([{'sku': 'P', 'name': '男士运动鞋夏季轻便透气休闲', 'images': ['a', 'b', 'c', 'd', 'e']}])
     obs = {
         'category': 'casual',
         'confidence': 'high',
@@ -107,6 +110,8 @@ def test_worker_reuses_observation_and_rechecks_edited_german(tmp_path, monkeypa
         old_title = 'Schlupfschuhe für Herren - Freizeitschuhe mit Obermaterial in Mesh-Optik'
         assert pair_contract.errors(old_title, d['bullets'], a)
         assert a['selected_composition']['tails'] == ['Slip On Sneaker Herren']
+        assert a['search_query']['suggestion']['prefix'] == 'slip on sneaker'
+        assert not {'mit', 'und', 'aus', 'zum', 'für'} & set(d['title'].lower().split())
         assert not pair_contract.errors(d['title'], d['bullets'], a)
         assert 'Sneaker' in d['title'] and 'Schnürschuhe' not in a['core_words']
         assert len(a['core_words']) == len(set(a['core_words'])) >= 3
@@ -169,6 +174,26 @@ def test_supplier_claims_require_positive_evidence():
     assert 'summer' not in named_features('秋季轻便帆布鞋', obs)
     assert named_features('夏季透气帆布鞋', obs) == {
         'summer': '夏季', 'breathable': '透气', 'canvas': '帆布'}
+
+
+def test_de_suggestion_is_not_a_workbook_or_a_search_result(tmp_path):
+    from app import de_suggestions as suggestions
+    store = Store(tmp_path / 'proof.db')
+    term = 'sneaker herren ohne schnürsenkel'
+    row = dict(site='Amazon.de', delivery='测试', observed='2025-01-01',
+               prefix='sneaker herren ohne', phrase=term, rank=1)
+    with pytest.raises(ValueError):
+        suggestions.import_records(store, [row, dict(row, prefix=term)])
+    assert not suggestions.load(store)
+    with pytest.raises(ValueError):
+        suggestions.checked(dict(row, site='Amazon.co.uk'))
+    assert suggestions.uploaded([dict(phrase=term, sources=['xiyou_system'])]) == {}
+    hit = dict(phrase=term.title(), original=term, suggestion=row, sources=['book.xlsx!sheet!A1'])
+    assert not suggestions.verified(hit)
+    hit['uploaded_sources'] = hit['sources']
+    assert suggestions.verified(hit)
+    assert not suggestions.verified(dict(hit, phrase='Sneaker Ohne Schnürsenkel Herren'))
+    assert not suggestions.verified(dict(hit, original='sneaker-herren ohne schnürsenkel'))
 
 
 @pytest.mark.parametrize(

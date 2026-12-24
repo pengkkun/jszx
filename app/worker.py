@@ -213,6 +213,10 @@ class GenerateWorker(QThread):
                         group['search_reference'] = (parent.get('attributes') or {}).get('原德语标题', '')
                         if len(source_heads(scoped_bank)) < 3:
                             return '失败','没有足够的德语鞋类大词，未调用识图'
+                        from . import de_suggestions
+                        group['de_suggestions'] = de_suggestions.load(self.store)
+                        if not de_suggestions.uploaded(scoped_bank).keys() & group['de_suggestions'].keys():
+                            return '失败','上传词表没有已查验的德国站下拉长尾。请在关键词库导入德国站下拉记录，未调用识图'
                     else:
                         from .uk_slots import compose
                     from .uk_facts import family_sizes
@@ -307,6 +311,12 @@ class GenerateWorker(QThread):
         return titles, keywords, combos
 
     def _batch_bank(self):
+        if (self.mode == 'short_pair' and self.selected_categories == ['DE男士运动鞋']
+                and not self.selected_library_ids):
+            # The flat keyword list drops workbook placements. Keep them even
+            # when the user picked a category instead of individual files.
+            self.selected_library_ids = [lib['id'] for lib in self.store.libraries()
+                                         if lib['writing_category'] == self.selected_categories[0]]
         rows = (self.store.keywords_from_libraries(self.selected_library_ids, self.selected_categories[0])
                 if self.selected_library_ids else self.store.keywords())
         if (self.mode=='short_pair' and self.backend!='kimi' and SHORT_PAIR_ENGINE=='v150'

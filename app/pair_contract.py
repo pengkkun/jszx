@@ -44,6 +44,12 @@ def errors(title, bullets, assigned):
         from . import de_shoes, uk_upper, slot_writer
         if assigned.get('writer_rule_version') == slot_writer.REVISION:
             result.extend(slot_writer.audit(title, text, facts))
+            if (facts.get('slots') or {}).get('verified_keywords') and 'selected_composition' in assigned:
+                from .de_suggestions import verified
+                hit = assigned.get('search_query')
+                if (not verified(hit) or hit not in facts['slots']['queries']
+                        or not title.startswith(hit['phrase'] + ' ')):
+                    result.append('错误：标题开头与原稿的词表及下拉查验依据不一致，请重新匹配长尾')
         if assigned.get('writer_rule_version') == de_shoes.REVISION:
             result.extend(de_shoes.audit(title, text, facts))
         if assigned.get('writer_rule_version') == uk_upper.REVISION:

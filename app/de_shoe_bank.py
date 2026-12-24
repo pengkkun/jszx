@@ -175,10 +175,14 @@ def read_book(path):
                         continue
                     source = f'{Path(path).name}!{sheet}!{_excel_col(j)}{i}'
                     major = 'attribute' if role == 'scene' else role
-                    key = normalized(phrase), role
+                    # Low-Top and Low Top differ for exact search-box matching
+                    # and the four-word minimum, including across workbooks.
+                    storage_key = phrase.lower() if role == 'longtail' else normalized(phrase)
+                    key = storage_key, role
                     if key not in merged:
                         item = make_keyword(phrase, source, declared=major)
                         item.update(
+                            normalized=storage_key,
                             kind=major,
                             major=major,
                             product_category=CATEGORY,
