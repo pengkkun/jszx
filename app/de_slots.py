@@ -1,4 +1,4 @@
-"""Evidence-based German modifiers for one search lead and variable highlight groups."""
+"""Two independently verified German queries, optional details and highlight groups."""
 import re
 from itertools import combinations, product
 from . import de_search, de_shoes, de_suggestions, slot_writer
@@ -115,22 +115,21 @@ def compatible_pair(spec, first, second):
         if not keys:
             return False
         families.append(keys)
-    return families[0].isdisjoint(families[1]) and not (
-        spec.get('check_shared_words') and repeated_terms(first, second))
+    return families[0].isdisjoint(families[1]) and not repeated_terms(first, second)
 
 
-def fallback_reason(spec, had_pair_title):
+def rejection_reason(spec, had_pair_title):
     if spec.get('type_conflict'):
-        return '品名与识图鞋型不一致，仅保留不涉及争议鞋型的原词，请人工核对'
+        return '品名与识图鞋型不一致，无法组成双长尾，请核对鞋型'
     hits = spec['queries']
     if len(hits) < 2:
-        return '仅一条商品匹配的长尾同时命中上传词表和下拉记录'
+        return f'需补词，仅「{hits[0]["phrase"]}」同时匹配商品、上传词表和下拉记录，缺另一品类词的四词长尾'
     if len({q['head'] for q in hits}) == 1:
-        return '已核实长尾使用相同品类词'
+        return f'需补词，{len(hits)} 条已核实长尾都使用 {hits[0]["head"]}，缺另一品类词的四词长尾'
     if not any(compatible_pair(spec, a, b) for a, b in combinations(hits, 2)):
         repeated = sorted({w for a, b in combinations(hits, 2) if a['head'] != b['head']
                            for w in repeated_terms(a, b)})
-        return '不同品类的长尾仍有重复用词或卖点' + ('（' + ' / '.join(repeated) + '）' if repeated else '')
+        return f'需补词，{len(hits)} 条候选无法独立配对，存在重复用词或卖点' + ('（' + ' / '.join(repeated) + '）' if repeated else '')
     if not had_pair_title:
         return '双长尾无法同时满足首要卖点和标题长度要求'
     return '双长尾未能同时通过亮点长度、证据和跨款去重检查'
@@ -172,9 +171,9 @@ def sample_fit(spec, title, keys):
     return int(same), int(bool(keys) and keys[-1] in ENDINGS), count, -int('padded' in keys)
 
 
-def _complete(spec, hit, start, prefix, minimum):
+def _complete(spec, hit, start, prefix):
     available = [k for k in spec['title_forms'] if spec['families'].get(k, k) not in start]
-    for size in range(minimum, min(5, len(available)) + 1):
+    for size in range(min(5, len(available)) + 1):
         for keys in combinations(available, size):
             extra = slot_writer.claims(spec, keys)
             if extra is None or not set(spec['required']) <= start | extra:
@@ -192,16 +191,14 @@ def _complete(spec, hit, start, prefix, minimum):
 def keyword_titles(spec, hit, start):
     if hit.get('secondary_only') or not de_suggestions.verified(hit):
         return
-    if spec.get('dual_first'):
-        for other in spec['queries']:
-            if not compatible_pair(spec, hit, other):
-                continue
-            prefix = hit['phrase'] + ' ' + other['phrase']
-            if len(prefix) > 75:
-                continue
-            occupied = start | slot_writer.claims(spec, other['attrs'], other['head'])
-            yield from _complete(spec, dict(hit, secondary=other), occupied, prefix, 0)
-    yield from _complete(spec, hit, start, hit['phrase'], 2)
+    for other in spec['queries']:
+        if not compatible_pair(spec, hit, other):
+            continue
+        prefix = hit['phrase'] + ' ' + other['phrase']
+        if len(prefix) > 75:
+            continue
+        occupied = start | slot_writer.claims(spec, other['attrs'], other['head'])
+        yield from _complete(spec, dict(hit, secondary=other), occupied, prefix)
 
 
 def title_forms(spec, hit, start):

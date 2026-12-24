@@ -25,6 +25,7 @@ def shoe_bank(tmp_path):
     sheet.append(['Sneakers', '运动鞋', 'Schlupfschuhe', '套脚鞋', 'Leder'])
     sheet.append(['Freizeitschuhe', '休闲鞋', 'Halbschuhe', '低帮鞋'])
     sheet.append(['Wanderschuhe', '徒步鞋', 'Arbeitsschuhe', '工作鞋'])
+    sheet.append(['Schuhe', '鞋'])
     sheet = book.create_sheet('节点、关键词、五点、埋词')
     sheet.append(['节点', None, None, '关键词', None, None, '五点', None, None, '埋词'])
     sheet.append(
@@ -32,7 +33,7 @@ def shoe_bank(tmp_path):
             1434,
             None,
             None,
-            'Sneaker Herren,Halbschuhe Herren,Slip On Sneaker Herren',
+            'Sneaker Herren,Halbschuhe Herren,Sneaker Herren Ohne Schnürsenkel,Schuhe Herren Sommer Leicht',
             452,
             None,
             'Falsche Angaben',
@@ -72,8 +73,10 @@ def test_import_keeps_both_head_columns_and_skips_competitor_copy(tmp_path):
 def test_worker_reuses_observation_and_rechecks_edited_german(tmp_path, monkeypatch):
     from app.de_suggestions import import_records
     db, lib = shoe_bank(tmp_path)
-    import_records(db, [dict(site='Amazon.de', phrase='slip on sneaker herren',
-                             prefix='slip on sneaker', observed='2025-01-01', delivery='测试', rank=1)])
+    entries = [dict(site='Amazon.de', phrase=phrase, prefix=phrase.rsplit(' ', 1)[0],
+                    observed='2025-01-01', delivery='测试', rank=1)
+               for phrase in ('sneaker herren ohne schnürsenkel', 'schuhe herren sommer leicht')]
+    import_records(db, entries[:1])
     db.upsert_products([{'sku': 'P', 'name': '男士运动鞋夏季轻便透气休闲', 'images': ['a', 'b', 'c', 'd', 'e']}])
     obs = {
         'category': 'casual',
@@ -95,6 +98,10 @@ def test_worker_reuses_observation_and_rechecks_edited_german(tmp_path, monkeypa
         mode='short_pair',
     )
     bank = w._batch_bank()
+    status, msg = w.process_one('P', bank)
+    assert status == '失败' and '需补词' in msg and db.draft('P') is None
+    chat.assert_not_called()
+    import_records(db, entries[1:])
     for cached in (False, True):
         status, msg = w.process_one('P', bank)
         assert status == '完成', msg
@@ -104,13 +111,16 @@ def test_worker_reuses_observation_and_rechecks_edited_german(tmp_path, monkeypa
         assert a['fact_evidence']['selling_points'][:2] == ['slip', 'mesh']
         assert a['fact_evidence']['attribute_grades']['mesh']['keywords'][0]['phrase'] == 'Mesh'
         for candidate in a['quality_review']['shortlist']:
-            assert all(len(t.split()) >= 4 for t in candidate['title'].split(' - '))
-            assert candidate['title'].startswith('Slip On Sneaker Herren ')
+            assert candidate['title'].startswith('Sneaker Herren Ohne Schnürsenkel Schuhe Herren Sommer Leicht ')
             assert ' - ' not in candidate['title']
         old_title = 'Schlupfschuhe für Herren - Freizeitschuhe mit Obermaterial in Mesh-Optik'
         assert pair_contract.errors(old_title, d['bullets'], a)
-        assert a['selected_composition']['tails'] == ['Slip On Sneaker Herren']
-        assert a['search_query']['suggestion']['prefix'] == 'slip on sneaker'
+        assert a['selected_composition']['tails'] == ['Sneaker Herren Ohne Schnürsenkel', 'Schuhe Herren Sommer Leicht']
+        assert [q['suggestion'] for q in a['search_queries']] == entries
+        for proof in (None, a['search_queries'][:1], a['search_queries'][::-1], [a['search_query']] * 2):
+            assert pair_contract.errors(d['title'], d['bullets'], dict(a, search_queries=proof))
+        assert pair_contract.errors(d['title'].replace('Sommer Leicht', 'Leicht Sommer'), d['bullets'], a)
+        assert pair_contract.errors(d['title'], d['bullets'], dict(a, selected_composition={}))
         assert not {'mit', 'und', 'aus', 'zum', 'für'} & set(d['title'].lower().split())
         assert not pair_contract.errors(d['title'], d['bullets'], a)
         assert 'Sneaker' in d['title'] and 'Schnürschuhe' not in a['core_words']
@@ -201,6 +211,19 @@ def test_two_queries_need_separate_evidence_and_different_search_intents():
     assert not compatible_pair(spec, outdoor, generic)
     assert compatible_pair(spec, slip, summer)
     assert not compatible_pair(spec, slip, dict(summer, head='unknown'))
+
+
+def test_single_verified_phrase_cannot_be_completed_with_attributes():
+    from app.de_slots import keyword_titles
+    phrase = 'Low Top Sneaker Herren'
+    proof = dict(site='Amazon.de', delivery='测试', observed='2025-01-01', rank=1,
+                 prefix='low top sneaker', phrase=phrase)
+    hit = dict(phrase=phrase, original=phrase, head='Sneaker', attrs=['low'], suggestion=proof,
+               sources=['test.xlsx!A1'], uploaded_sources=['test.xlsx!A1'])
+    spec = dict(queries=[hit], dual_first=True, families={}, implicit={}, nouns={'Sneaker': 'Sneaker'},
+                required=['canvas'], title_forms={'canvas': ['Canvas'], 'light': ['Leicht'],
+                'chunky': ['Mit Dicker Sohle'], 'autumn': ['Herbst'], 'casual': ['Freizeit']})
+    assert not list(keyword_titles(spec, hit, {'low'}))
 
 
 def test_qualified_trekking_and_airiness_queries_preserve_source_order():

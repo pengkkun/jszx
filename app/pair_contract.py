@@ -20,7 +20,7 @@ def highlight_hash(bullets):
     return hashlib.sha256(((bullets or [''])[0] or '').encode('utf8')).hexdigest()
 
 
-def errors(title, bullets, assigned):
+def errors(title, bullets, assigned, *, candidate=False):
     title = (title or '').strip()
     text = ((bullets or [''])[0] or '').strip()
     low = highlight_min(assigned)
@@ -42,18 +42,24 @@ def errors(title, bullets, assigned):
                 holiday_present(s, tags) for s in (title, text)):
             result.append('错误：节日款标题和亮点均须包含对应节日词')
         from . import de_shoes, uk_upper, slot_writer
+        spec = facts.get('slots') or {}
+        german = (spec.get('locale') == 'DE' or assigned.get('selected_keyword_category') == de_shoes.CATEGORY
+                  or assigned.get('writer_rule_version') == de_shoes.REVISION)
+        # The selection engine checks candidate text against the permitted
+        # pairs before it records the winner. Saved drafts must prove both.
+        recorded = None
+        if german and not candidate:
+            from .de_suggestions import verified
+            recorded = assigned.get('search_queries')
+            if (assigned.get('writer_rule_version') != slot_writer.REVISION
+                    or not spec.get('verified_keywords') or spec.get('locale') != 'DE'
+                    or not isinstance(recorded, list) or len(recorded) != 2):
+                return result + ['错误：德国男鞋须有两条独立的四词以上长尾及各自的词表和下拉证据，请重新生成']
+            if (recorded[0] != assigned.get('search_query')
+                    or not all(verified(q) and q in spec.get('queries', ()) for q in recorded)
+                    or (assigned.get('selected_composition') or {}).get('tails') != [q['phrase'] for q in recorded]):
+                return result + ['错误：主副长尾与词表或下拉查验依据不一致，请重新匹配']
         if assigned.get('writer_rule_version') == slot_writer.REVISION:
-            spec = facts.get('slots') or {}
-            recorded = None
-            if spec.get('verified_keywords') and 'selected_composition' in assigned:
-                from .de_suggestions import verified
-                hit = assigned.get('search_query')
-                recorded = assigned.get('search_queries') if spec.get('dual_first') else [hit]
-                if (not isinstance(recorded, list) or len(recorded) not in (1, 2) or recorded[0] != hit
-                        or not all(verified(q) and q in spec['queries'] for q in recorded)
-                        or assigned['selected_composition'].get('tails') != [q['phrase'] for q in recorded]):
-                    result.append('错误：主副长尾与词表或下拉查验依据不一致，请重新匹配')
-                    recorded = []
             result.extend(slot_writer.audit(title, text, facts, recorded))
         if assigned.get('writer_rule_version') == de_shoes.REVISION:
             result.extend(de_shoes.audit(title, text, facts))

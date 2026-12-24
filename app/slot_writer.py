@@ -320,6 +320,9 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
         if len(contest.choices) == 3 and len(memo) >= 18:
             break
     if not contest.choices:
+        if spec.get('dual_first'):
+            from .de_slots import rejection_reason
+            raise AIError('未出稿，德国男鞋必须有两条独立长尾。' + rejection_reason(spec, had_pair_title))
         raise AIError('需复核：原长尾与现有属性无法同时满足标题 65–75 字符、亮点 110–125 字符和去重规则')
     best = contest.choices[0]
     hit, keys, groups = best.payload
@@ -359,10 +362,9 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
                     needs_human_review=bool(facts.get('review_notes')),
                     **contest.result(), **meta)
     if spec.get('dual_first'):
-        from .de_slots import fallback_reason
+        if len(leads) != 2:
+            raise AIError('未出稿，德国男鞋缺少第二条已核实长尾')
         assigned['search_queries'] = leads
-        assigned['strategy'] = '双长尾' if second else '单长尾＋属性插槽'
-        if not second:
-            assigned['fallback_reason'] = fallback_reason(spec, had_pair_title)
+        assigned['strategy'] = '双长尾'
     return dict(result=dict(title=best.title, highlight=best.highlight, mechanical_pass=True, issues=[]),
                 assigned=assigned)

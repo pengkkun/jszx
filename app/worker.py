@@ -215,8 +215,9 @@ class GenerateWorker(QThread):
                             return '失败','没有足够的德语鞋类大词，未调用识图'
                         from . import de_suggestions
                         group['de_suggestions'] = de_suggestions.load(self.store)
-                        if not de_suggestions.uploaded(scoped_bank).keys() & group['de_suggestions'].keys():
-                            return '失败','上传词表没有已查验的德国站下拉长尾。请在关键词库导入德国站下拉记录，未调用识图'
+                        verified = de_suggestions.uploaded(scoped_bank).keys() & group['de_suggestions'].keys()
+                        if len(verified) < 2:
+                            return '失败',f'需补词，当前上传词表仅有 {len(verified)} 条已查验的德国站下拉长尾，至少需要两条。未调用识图'
                     else:
                         from .uk_slots import compose
                     from .uk_facts import family_sizes
@@ -273,6 +274,8 @@ class GenerateWorker(QThread):
             # 模型未产出标题/亮点：不落空壳草稿，避免审核列表出现无内容条目，也不覆盖旧草稿。
             return '失败','短标题亮点未生成：模型未返回标题或亮点（云端未出稿或输出解析失败），本次未保存草稿'
         hard = pair_contract.errors(title, [highlight], assigned)
+        if hard and assigned.get('selected_keyword_category') == 'DE男士运动鞋':
+            return '失败','德国男鞋终审未通过，未保存新稿。' + hard[0]
         issues = list(dict.fromkeys(issues + hard))
         self.store.save_draft(sku,title,[highlight],assigned,issues,approved=False)
         if res.get('mechanical_pass') and not hard:

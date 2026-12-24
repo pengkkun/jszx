@@ -195,7 +195,7 @@ class Selection:
             self._pending_title = None
         choice = Choice(rank, title, text, scores, payload, issues)
         if contender:
-            if pair_contract.errors(title, [text], self.context):
+            if pair_contract.errors(title, [text], self.context, candidate=True):
                 return
             self._pending_title = None
             if current:
@@ -233,7 +233,7 @@ class Selection:
                 ):
                     if not self._comparable(option, best) or normalized(option.highlight) in used:
                         continue
-                    if not pair_contract.errors(option.title, [option.highlight], self.context):
+                    if not pair_contract.errors(option.title, [option.highlight], self.context, candidate=True):
                         chosen = option
                         break
             used.add(normalized(chosen.highlight))
