@@ -24,7 +24,10 @@ def claims(spec, keys, head=None):
     """Return independent evidence families. A noun can imply a feature."""
     keys = list(keys)
     implicit = spec['implicit'].get(head)
-    if implicit:
+    # A confirmed elastic closure refines the implicit laces of Schnürschuhe.
+    # The whole group still consumes the laces family exactly once.
+    qualifier = spec.get('qualifiers', {}).get(head)
+    if implicit and not (qualifier and qualifier in keys):
         keys.append(implicit)
     ids = {spec['families'].get(k, k) for k in keys}
     return ids if len(ids) == len(keys) else None
@@ -80,6 +83,8 @@ def variants(spec, head, first):
     descriptions = spec.get('descriptions', {})
     if spec.get('locale') == 'DE':
         expanded = spec.get('extended_details', {})
+        if spec.get('qualifiers', {}).get(head) == 'elastic_laces':
+            expanded = dict(expanded, elastic_laces='elastischen Senkeln')
         for k, detail in expanded.items():
             yield f'{noun} mit {detail}', (k,), None
         for a, b in combinations(expanded, 2):
@@ -282,6 +287,9 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
         value = sum(spec['weights'].get(k, 0) for k in keys)
         if spec.get('verified_keywords'):
             # Rank search slots before comparing the wording of their highlights.
+            if spec.get('sample_layout'):
+                from .de_slots import sample_fit
+                relevance = (*relevance, *sample_fit(spec, title, keys))
             relevance = (*relevance, value)
         rank = (relevance, value, -abs(len(title)-70))
         options.append((rank, title, hit, keys, used))
@@ -340,6 +348,10 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
             from itertools import product as combinations_of_forms
             layout['title_attributes'] = next(list(parts) for parts in combinations_of_forms(
                 *(spec['title_forms'][k] for k in keys)) if ' '.join(parts) == layout['title_suffix'])
+            if spec.get('sample_layout'):
+                preferred = spec['sample_layout']['preferred']
+                layout['sample_matches'] = [part for k, part in zip(keys, layout['title_attributes'])
+                                            if preferred.get(k) == part]
     assigned = dict(writer_rule_version=REVISION, selected_keyword_category=product['selected_keyword_category'],
                     backend=backend, vision_tags=obs, fact_evidence=facts, core_words=[*heads, *(g[1] for g in groups)],
                     source_notes=notes, bank_count=len(rows), candidate_count=len(spec['queries']),

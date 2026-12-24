@@ -306,6 +306,9 @@ def review_lines(assigned):
         lines.append(assigned['strategy'] + '　' + ' / '.join(q['phrase'] for q in leads))
         if assigned.get('fallback_reason'):
             lines.append('回退原因　' + assigned['fallback_reason'])
+        matched = (assigned.get('selected_composition') or {}).get('sample_matches')
+        if matched is not None:
+            lines.append('后半段与同款范本一致的属性　' + (' / '.join(matched) or '无'))
         anchors = (assigned.get('fact_evidence') or {}).get('search_anchors', [])
         available = [a['phrase'] for a in anchors if pair_contract.precise_tail(a['phrase'])]
         lines.append(f'通过商品证据筛选的四词以上搜索词　{len(available)} 条')

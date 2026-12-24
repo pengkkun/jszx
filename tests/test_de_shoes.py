@@ -216,6 +216,37 @@ def test_qualified_trekking_and_airiness_queries_preserve_source_order():
     assert [q['original'] for q in anchors(rows, facts, '', slots=True)] == list(terms[:3])
 
 
+def test_same_family_is_not_the_same_selling_point():
+    from app.de_slots import point_locations
+    from app.slot_writer import claims
+
+    spec = dict(implicit=de.IMPLIED, families={**de.FAMILY, 'elastic_laces': 'laces'},
+                selling_points=['chunky', 'elastic_laces', 'mesh'])
+    assert claims(spec, ['tread']) == claims(spec, ['chunky'])
+    assert point_locations(spec, [], ['tread', 'laces']) == {}
+    assert claims(spec, ['elastic_laces'], 'Schnürschuhe') is None
+    spec['qualifiers'] = {'Schnürschuhe': 'elastic_laces'}
+    assert claims(spec, ['elastic_laces'], 'Schnürschuhe') == {'laces'}
+    assert claims(spec, ['elastic_laces', 'laces'], 'Schnürschuhe') is None
+    groups = [('', 'Schnürschuhe', {'laces'}, ('elastic_laces',), None)]
+    assert point_locations(spec, [], ['chunky'], groups) == {'chunky': '标题属性', 'elastic_laces': '亮点 1'}
+
+
+def test_reference_can_order_but_not_invent_product_facts():
+    from app.de_slots import sample_layout
+
+    forms, layout = sample_layout(
+        'Schuhe Herren Sommer Leicht Canvas Mit Dicker Sohle Bequem Freizeit',
+        {'canvas', 'chunky', 'casual', 'autumn'})
+    assert list(forms) == ['canvas', 'chunky', 'autumn', 'casual']
+    assert layout['preferred'] == {'canvas': 'Canvas', 'chunky': 'Mit Dicker Sohle', 'casual': 'Freizeit'}
+    assert layout['ending'] == 'Freizeit'
+    assert forms['chunky'][0] == 'Mit Dicker Sohle'
+    forms, layout = sample_layout('Sneaker Herren Ohne Schnürsenkel Wasserdicht', {'laces', 'mesh'})
+    assert set(forms) == {'laces', 'mesh'}
+    assert layout['preferred'] == {} and not layout['ending']
+
+
 def test_highlight_signature_uses_attribute_families_and_ignores_order():
     from app.slot_writer import group_signature
 

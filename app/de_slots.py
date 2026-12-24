@@ -136,6 +136,42 @@ def fallback_reason(spec, had_pair_title):
     return '双长尾未能同时通过亮点长度、证据和跨款去重检查'
 
 
+ENDINGS = {'summer', 'autumn', 'hiking', 'casual'}
+
+
+def sample_layout(reference, features):
+    """A parent title can order verified slots, never supply missing facts."""
+    sample = ' ' + ' '.join(reference.lower().split()) + ' '
+    variants = {'chunky': 'Mit Dicker Sohle', 'casual': 'Casual'}
+    forms, preferred, positions = {}, {}, {}
+    for k, choices in TITLE_FORMS.items():
+        if k not in features:
+            continue
+        forms[k] = choices
+        for part in (*choices, *([variants[k]] if k in variants else [])):
+            pos = sample.find(' ' + part.lower() + ' ')
+            if pos >= 0:
+                preferred[k] = part
+                positions[k] = pos
+                forms[k] = (part, *(v for v in choices if v != part))
+                break
+    # Preserve the sample's relative order within the body. Place a factual
+    # usage or season last even when the sample's own ending is unsupported.
+    order = sorted(forms, key=lambda k: (k in ENDINGS, k in ('hiking', 'casual'),
+                                         positions.get(k, len(sample))))
+    ending = next((v for k, v in preferred.items() if k in ENDINGS and
+                   sample.endswith(' ' + v.lower() + ' ')), '')
+    return {k: forms[k] for k in order}, dict(preferred=preferred, ending=ending)
+
+
+def sample_fit(spec, title, keys):
+    sample = spec['sample_layout']
+    ending = sample['ending']
+    same = bool(ending and keys and keys[-1] in ENDINGS and title.endswith(' ' + ending))
+    count = sum(' ' + part + ' ' in ' ' + title + ' ' for k, part in sample['preferred'].items() if k in keys)
+    return int(same), int(bool(keys) and keys[-1] in ENDINGS), count, -int('padded' in keys)
+
+
 def _complete(spec, hit, start, prefix, minimum):
     available = [k for k in spec['title_forms'] if spec['families'].get(k, k) not in start]
     for size in range(minimum, min(5, len(available)) + 1):
@@ -322,11 +358,13 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         raise AIError('需复核：没有符合商品依据的四词以上主长尾，请补充对应词库和下拉记录')
     facts['pending_suggestions'] = pending
     facts['search_anchors'] = queries
+    forms, layout = sample_layout(ref or '', features)
     facts['slots'] = dict(
         nouns={h: h for h in facts['core_heads']}, implicit=de_shoes.IMPLIED,
         families=families, locale='DE', verified_keywords=True, dual_first=True, type_conflict=conflict,
         extended_details={k: v for k, v in LONG_DETAILS.items() if k in features},
-        title_forms={k: v for k, v in TITLE_FORMS.items() if k in features},
+        title_forms=forms, sample_layout=layout,
+        qualifiers={'Schnürschuhe': 'elastic_laces'} if 'elastic_laces' in features else {},
         details={k: WORDS[k][0] for k in TITLE_FORMS if k in features},
         modifiers={k: [v[1]] for k, v in WORDS.items() if k in features and v[1]},
         postfix={k: 'mit ' + v[2][0].lower() + v[2][1:] if ' ' in v[2] and k != 'heel_loop'
