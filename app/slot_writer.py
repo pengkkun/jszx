@@ -29,13 +29,18 @@ def titles(spec, expected=None):
             continue
         options = [k for k, detail in spec['details'].items() if spec['families'].get(k, k) not in start
                    and (expected is None or detail in expected)]
-        for n in range(1, min(6, len(options)) + 1):
+        linked = 'descriptions' in spec
+        for n in range(1, min(2 if linked else 6, len(options)) + 1):
             for keys in combinations(options, n):
                 occupied = claims(spec, [*hit['attrs'], *keys], head)
                 if occupied is None or not set(spec['required']) <= occupied:
                     continue
                 parts = [spec['details'][k] for k in keys]
-                title = ' '.join([phrase, *parts])
+                if linked:
+                    joiner = ' and ' if ' with ' in phrase else ' with '
+                    title = phrase + joiner + ' and '.join(parts)
+                else:
+                    title = ' '.join([phrase, *parts])
                 if 65 <= len(title) <= 75:
                     yield title, hit, keys, occupied.difference(spec.get('shared', []))
 
@@ -47,10 +52,17 @@ def variants(spec, head, first):
         for row in spec['keywords']:
             if row['head'] == head:
                 yield row['phrase'], row['attrs'], row
-                if len(row['phrase'].split()) == 2 and not row['attrs']:
+                if 'descriptions' in spec:
+                    if len(row['attrs']) <= 1:
+                        for k, detail in spec['descriptions'].items():
+                            yield row['phrase'] + ' with ' + detail, [*row['attrs'], k], row
+                elif len(row['phrase'].split()) == 2 and not row['attrs']:
                     for k, words in spec['modifiers'].items():
                         for word in words:
                             yield word + ' ' + row['phrase'], [k], row
+    descriptions = spec.get('descriptions', {})
+    for a, b in combinations(descriptions, 2):
+        yield f'{noun} with {descriptions[a]} and {descriptions[b]}', (a, b), None
     for key, suffix in spec.get('postfix', {}).items():
         for k, words in spec['modifiers'].items():
             if claims(spec, (k, key), head) is not None:
@@ -184,12 +196,17 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
         if normalized(title) in prior_titles:
             continue
         relevance = hit['relevance']
+        if 'descriptions' in spec:
+            prefix = normalized(hit['phrase']) + ' '
+            repeats = sum(t.startswith(prefix) for t in prior_titles)
+            relevance = (*relevance, -repeats)
         value = sum(spec['weights'].get(k, 0) for k in keys)
         rank = (relevance, value, -abs(len(title)-70))
         options.append((rank, title, hit, keys, used))
     memo = {}
+    accepted = None
     for rank, title, hit, keys, used in sorted(options, key=lambda x: x[0], reverse=True):
-        if contest.choices and rank[0] < contest.choices[0].payload[0]['relevance']:
+        if accepted is not None and rank[0] < accepted:
             break
         first = hit['head']
         state = first, frozenset(used)
@@ -205,6 +222,8 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
                         novelty=10 - contest.history.title_penalty(title),
                         natural=15 - sum(len(g[3]) < 2 for g in groups[1:-1]))
             contest.offer(priority, title, text, base, rank, (hit, keys, groups))
+        if contest.choices:
+            accepted = rank[0]
         if len(contest.choices) == 3 and len(memo) >= 18:
             break
     if not contest.choices:

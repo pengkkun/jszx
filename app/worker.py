@@ -281,14 +281,14 @@ class GenerateWorker(QThread):
         from .short_pair_v150 import cross_sku_is_shared_keyword
         from .uk_facts import REVISIONS
         from .uk_heads import shared_core_phrase
-        from . import uk_upper
+        from . import uk_upper, slot_writer
         titles, keywords, combos = set(), set(), set()
         for draft in self.store.drafts():
             data = draft.get('assigned') or {}
             if (draft['sku'] == sku or data.get('selected_keyword_category') != category
                     or not str(data.get('writer_rule_version', '')).startswith('v150')
                     or (not draft['approved'] and (draft['issues'] or data.get('needs_human_review'))
-                        and (data.get('writer_rule_version') != uk_upper.REVISION or
+                        and (data.get('writer_rule_version') not in (uk_upper.REVISION, slot_writer.REVISION) or
                              pair_contract.errors(draft['title'], draft['bullets'], data)))):
                 continue
             titles.add(normalized(draft['title']))

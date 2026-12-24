@@ -39,6 +39,8 @@ WORDS = {
 def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     facts = de_shoes.facts_for(product, rows, obs)
     name = product.get('name') or ''
+    if obs['category'] != 'outdoor' and re.search(r'登山鞋|徒步鞋|wanderschuh', name, re.I):
+        facts['review_notes'].insert(0, '需复核：品名指向登山或徒步鞋，识图未确认户外鞋型。请核对主图和品名。')
     features = facts['features']
     # These are explicit words in the supplier's product name, never inferred
     # from appearance or harvested from a previous German title.

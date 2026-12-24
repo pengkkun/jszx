@@ -20,6 +20,28 @@ ALIASES = {
     'relaxed': ('relaxed',), 'side_pockets': ('with pockets',),
 }
 
+DETAILS = {
+    'footed': 'fully enclosed feet', 'footless': 'a footless cut',
+    'full': 'full-length legs', 'ankle': 'ankle-length hems',
+    'plain': 'a plain design', 'skinny': 'a close fit through the leg',
+    'tapered': 'tapered legs', 'smooth': 'a smooth outer finish',
+    'wide_band': 'a wide waistband', 'pull_on': 'a pull-on design',
+    'thick': 'thick fabric', 'plush': 'a plush lining',
+    'flared': 'flared hems', 'loose': 'a relaxed fit',
+}
+
+
+def natural_order(phrase, upper):
+    """Keep sourced word order intact. Filter reversed audience and trailing modifiers."""
+    term = phrase.lower().replace('’', "'").removesuffix(' uk')
+    term = re.sub(r"^(?:ladies|women's|womens) ", '', term)
+    term = re.sub(r' for (?:women|ladies)$', '', term)
+    if re.search(r"\b(?:women|womens|ladies|uk)\b", term):
+        return False
+    term = normalized(term)
+    root = (uk_upper.HEAD_RE if upper else BOTTOM_NOUN).search(term)
+    return bool(root and (root.end() == len(term) or term[root.end():].startswith(' with ')))
+
 
 def display(raw):
     return ' '.join(w if w in ('for', 'with', 'a') else 'UK' if w == 'uk' else
@@ -96,6 +118,8 @@ def specifications(product, rows, obs):
     for hit in hits:
         h, attrs = hit['head'], hit['attrs']
         grade = facts['head_grades'][h]['grade']
+        if not natural_order(hit['phrase'], upper):
+            continue
         if not precise_tail(hit['phrase']):
             if len(hit['phrase'].split()) >= 2:
                 keywords.append(hit)
@@ -107,23 +131,30 @@ def specifications(product, rows, obs):
         if 'denim' in keys and upper and 'denim' not in attrs:
             continue
         natural = bool(re.search(r' for Women$|^(?:Ladies|Women[’\']s) ', hit['phrase']))
-        hit['relevance'] = (int(grade == 'S'), sum(weights[k] for k in attrs), int(natural),
+        # Separate use, cut and lining carry more information than several
+        # ways of saying that a garment is warm.
+        benefit = sum(weights[k] for k in attrs)
+        if 'thermal' in attrs and {'fleece', 'plush'} & set(attrs):
+            benefit -= weights['thermal']
+        if 'yoga' in attrs:
+            benefit += 35
+        hit['relevance'] = (int(grade == 'S'), benefit, int(natural),
                             int('UK' not in hit['phrase'].split()))
         queries.append(hit)
 
-    details, modifiers, postfix = {}, {}, {}
+    details, modifiers, postfix, descriptions = {}, {}, {}, {}
     for k in order:
         modifier, desc = vocab[k]
-        if upper:
-            details[k] = modifier or uk_upper_pair.title_detail(re.sub(r'^(?:an? )', '', desc))
-        else:
-            details[k] = {'pockets': 'Pockets', 'yoga': 'Yoga Style'}.get(k, modifier)
+        if not upper:
             modifier = uk_grammar.MODIFIERS.get(k, modifier).title()
-            desc = uk_grammar.DESCRIPTIONS[k]
+            desc = DETAILS.get(k, uk_grammar.DESCRIPTIONS[k])
         if modifier and k not in {'wide_band', 'pockets', 'elastic_waist'}:
             modifiers[k] = [modifier]
-        if k not in {'winter', 'thermal', 'denim', 'yoga', 'sleeveless'}:
+        if k not in {'winter', 'thermal', 'denim', 'yoga'}:
+            details[k] = uk_upper_pair.title_detail(desc)
+        if k in details and k != 'sleeveless':
             postfix[k] = 'with ' + desc
+            descriptions[k] = desc
     if not upper:
         postfix['everyday'] = 'for Everyday Wear'
         if 'thermal' in keys:
@@ -142,7 +173,7 @@ def specifications(product, rows, obs):
         implicit={'hoodie': 'hood', 'thermals': 'thermal', 'base layers': 'layering'},
         families=families, requires={'jacket': ['sleeveless']} if facts['category'] == 'gilet' else {},
         details=details, modifiers=modifiers, postfix=postfix, queries=queries, keywords=keywords,
-        weights=weights, required=holidays, shared=holidays)
+        weights=weights, required=holidays, shared=holidays, descriptions=descriptions)
     return facts
 
 
