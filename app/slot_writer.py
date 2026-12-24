@@ -174,6 +174,20 @@ def group_signature(spec, pairs):
 
 
 def highlights(spec, pool, occupied_heads, used, reserved, combos):
+    # A specific detail (e.g. elastic laces) may need a different noun set.
+    # Prefer covering it before maximising the number of highlight nouns.
+    wanted = {k for k in spec.get('selling_points', ()) if spec['families'].get(k, k) not in used}
+    if wanted:
+        preferred = _highlight_options(spec, pool, occupied_heads, used, reserved, combos, wanted)
+        first = next(preferred, None)
+        if first is not None:
+            yield first
+            yield from preferred
+            return
+    yield from _highlight_options(spec, pool, occupied_heads, used, reserved, combos, set())
+
+
+def _highlight_options(spec, pool, occupied_heads, used, reserved, combos, wanted):
     remaining = [h for h in spec['nouns'] if h not in spec.get('title_only', ()) and h not in occupied_heads and not claims(spec, (), h) & used]
     for size in range(min(len(remaining), 4), 0, -1):
         found = False
@@ -190,9 +204,16 @@ def highlights(spec, pool, occupied_heads, used, reserved, combos):
                     if not opts:
                         break
                     opts.sort(key=lambda g: (not bool(g[4]), abs(len(g[0]) - (115 // size - 2))))
+                    if wanted:
+                        opts.sort(key=lambda g: -len(wanted.intersection(g[3])))
                     lists.append(opts)
                 if len(lists) != size:
                     continue
+                if wanted:
+                    available = {spec['implicit'].get(h) for h in heads}
+                    available.update(k for opts in lists for g in opts for k in g[3])
+                    if not wanted <= available:
+                        continue
                 shortest = [min(len(g[0]) for g in opts) + 2 for opts in lists]
                 longest = [max(len(g[0]) for g in opts) + 2 for opts in lists]
                 budget = 3000
@@ -200,6 +221,8 @@ def highlights(spec, pool, occupied_heads, used, reserved, combos):
                 def search(i, prefix, occupied, groups):
                     nonlocal budget
                     if i == size:
+                        if wanted and not wanted <= {k for g in groups for k in (*g[3], spec['implicit'].get(g[1]))}:
+                            return
                         if spec.get('dual_first') and group_signature(
                             spec, ((g[1], g[3]) for g in groups)
                         ) in combos:
@@ -241,12 +264,19 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
             continue
         relevance = hit['relevance']
         if spec.get('dual_first'):
+            if spec.get('selling_points'):
+                from .de_slots import point_locations
+                points = point_locations(spec, [hit, second] if second else [hit], keys)
+                # Keep the head-first and specific-noun preferences, then reward
+                # exact selling points ahead of softer query tie-breakers.
+                relevance = (*relevance[:3], int(spec['selling_points'][0] in points),
+                             len(points), *relevance[3:])
             relevance = (int(bool(second)), *relevance, *(second['relevance'] if second else ()))
         if 'descriptions' in spec or spec.get('locale') == 'DE':
             prefix = normalized(hit['phrase']) + ' '
             repeats = sum(t.startswith(prefix) for t in prior_titles)
             relevance = (*relevance, -repeats)
-        if spec.get('locale') == 'DE':
+        if spec.get('locale') == 'DE' and not spec.get('selling_points'):
             selling = {spec['families'].get(k, k) for k in facts['selling_points']}
             relevance = (*relevance, len(used & selling), int(bool({'occasion', 'summer'} & used)))
         value = sum(spec['weights'].get(k, 0) for k in keys)
@@ -301,6 +331,9 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
                            exact=whole, source_kind=kind))
     layout = dict(tails=[q['phrase'] for q in leads], title_attributes=[spec['details'][k] for k in keys],
                   cycle_groups=cycles)
+    if spec.get('selling_points'):
+        from .de_slots import point_locations
+        layout['point_locations'] = point_locations(spec, leads, keys, groups)
     if spec.get('locale') == 'DE':
         layout['title_suffix'] = best.title[len(' '.join(layout['tails'])):].strip()
         if spec.get('verified_keywords'):

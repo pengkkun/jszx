@@ -71,12 +71,30 @@ TITLE_FORMS = {
 # Dative forms for two details attached to a single highlight noun. These
 # consume the same evidence keys as the existing compact forms.
 LONG_DETAILS = {
+    'elastic_laces': 'elastischen Schnürsenkeln',
     'flat': 'einer flachen Sohle', 'tread': 'einer profilierten Laufsohle',
     'round': 'einer abgerundeten Schuhspitze', 'heel_loop': 'einer Zuglasche an der Ferse',
     'padded': 'einem gepolsterten Schaftrand', 'tongue': 'einer separaten Schuhzunge',
     'heel_panel': 'einer abgesetzten Fersenpartie', 'smooth': 'einer glatten Oberfläche',
     'textile': 'einer textilen Struktur', 'toe_cap': 'einer aufgesetzten Zehenkappe',
 }
+
+
+def point_locations(spec, leads, keys, groups=()):
+    """Credit the specific fact, not another claim in its exclusion family."""
+    locations = {}
+
+    def record(head, attrs, label):
+        for key in (*attrs, spec['implicit'].get(head)):
+            if key in spec['selling_points']:
+                locations.setdefault(key, label)
+
+    for i, lead in enumerate(leads):
+        record(lead['head'], lead['attrs'], '副长尾' if i else '主长尾')
+    record(None, keys, '标题属性')
+    for i, (_, head, _, attrs, _) in enumerate(groups, 1):
+        record(head, attrs, f'亮点 {i}')
+    return locations
 
 
 def repeated_terms(first, second):
@@ -217,6 +235,8 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
         raise AIError('需复核：品名提及鞋带，图片识别为无系带，未使用冲突的穿脱方式')
     if 'laces' in features and '松紧系带' in name and '非松紧系带' not in name:
         named['elastic_laces'] = '松紧系带'
+    if 'chunky' in features and '厚底' in name and not re.search('(?:非|不|无|并非|不是|没有)厚底', name):
+        named['chunky'] = '厚底'
     for k in named:
         features.setdefault(k, WORDS[k][0])
     facts['named_evidence'] = named
@@ -242,7 +262,7 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     weights = {k: v['score'] for k, v in facts['attribute_grades'].items()}
     weights.update({k: max(weights.get(k, 0), v) for k, v in {
         'canvas': 101, 'mesh': 95, 'breathable': 87, 'light': 81,
-        'summer': 74, 'casual': 56, 'hiking': 90, 'autumn': 68, 'elastic_laces': 93,
+        'summer': 74, 'casual': 56, 'hiking': 90, 'autumn': 68, 'elastic_laces': 93, 'chunky': 96,
     }.items() if k in named})
     if 'low' in weights:
         weights['low'] = 32
@@ -313,5 +333,5 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
                  else 'mit ' + v[2].replace(' An Der ', ' an der ')
                  for k, v in WORDS.items() if k in features and v[2]},
         queries=queries, keywords=keywords, weights=weights, required=required,
-        title_only=['Schuhe', 'Trekkingschuhe'], check_shared_words=True)
+        title_only=['Schuhe', 'Trekkingschuhe'], check_shared_words=True, selling_points=selling)
     return slot_writer.compose(product, rows, obs, meta, reserved, highlights, backend, facts)

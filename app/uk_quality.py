@@ -342,12 +342,14 @@ def review_lines(assigned):
         if query.get('position'):
             lines.append(f"西柚同类词库顺序　{query['position']}（非搜索量）")
     facts = assigned.get('fact_evidence') or {}
+    locations = (assigned.get('selected_composition') or {}).get('point_locations')
     for i, key in enumerate(facts.get('selling_points', ()), 1):
         grade = facts['attribute_grades'][key]
         terms = ' / '.join(hit['phrase'] for hit in grade['keywords'])
         source = '品名依据「' + grade['supplier'] + '」　' if grade.get('supplier') else '图片依据　'
+        where = '' if locations is None else '原稿位置　' + locations.get(key, '未采用') + '　'
         lines.append(f"卖点 {i}　{facts['features'][key]}（{grade['grade']}）　"
-                     + source + ('匹配词　' + terms if terms else '词库无直接匹配'))
+                     + where + source + ('匹配词　' + terms if terms else '词库无直接匹配'))
     slots = facts.get('slots')
     show_flow = review.get('version', 1) >= 2 and (not slots or 'descriptions' in slots)
     if show_flow:
