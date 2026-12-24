@@ -302,15 +302,20 @@ def review_lines(assigned):
     ]
     query = assigned.get('search_query')
     if query:
-        lines.append(f"{assigned['strategy']}　{query['phrase']}")
+        leads = assigned.get('search_queries') or [query]
+        lines.append(assigned['strategy'] + '　' + ' / '.join(q['phrase'] for q in leads))
+        if assigned.get('fallback_reason'):
+            lines.append('回退原因　' + assigned['fallback_reason'])
         anchors = (assigned.get('fact_evidence') or {}).get('search_anchors', [])
         available = [a['phrase'] for a in anchors if pair_contract.precise_tail(a['phrase'])]
         lines.append(f'通过商品证据筛选的四词以上搜索词　{len(available)} 条')
         if query.get('reference'):
             lines.append('与本款自建标题开头一致')
-        if check := query.get('suggestion'):
-            lines.append(f"Amazon.de 下拉查验 {check['observed']} · 配送地 {check['delivery']} · "
-                         f"输入「{check['prefix']}」第 {check['rank']} 条「{check['phrase']}」")
+        if query.get('suggestion'):
+            for i, lead in enumerate(leads, 1):
+                check = lead['suggestion']
+                lines.append(f"长尾 {i} · Amazon.de 下拉查验 {check['observed']} · 配送地 {check['delivery']} · "
+                             f"输入「{check['prefix']}」第 {check['rank']} 条「{check['phrase']}」")
             lines.append('下拉位置仅对应此次输入，不代表搜索量。标题按关键词组合，语序评分仅用于亮点。')
             pending = assigned['fact_evidence'].get('pending_suggestions', [])
             if pending:

@@ -43,13 +43,18 @@ def errors(title, bullets, assigned):
             result.append('错误：节日款标题和亮点均须包含对应节日词')
         from . import de_shoes, uk_upper, slot_writer
         if assigned.get('writer_rule_version') == slot_writer.REVISION:
-            result.extend(slot_writer.audit(title, text, facts))
-            if (facts.get('slots') or {}).get('verified_keywords') and 'selected_composition' in assigned:
+            spec = facts.get('slots') or {}
+            recorded = None
+            if spec.get('verified_keywords') and 'selected_composition' in assigned:
                 from .de_suggestions import verified
                 hit = assigned.get('search_query')
-                if (not verified(hit) or hit not in facts['slots']['queries']
-                        or not title.startswith(hit['phrase'] + ' ')):
-                    result.append('错误：标题开头与原稿的词表及下拉查验依据不一致，请重新匹配长尾')
+                recorded = assigned.get('search_queries') if spec.get('dual_first') else [hit]
+                if (not isinstance(recorded, list) or len(recorded) not in (1, 2) or recorded[0] != hit
+                        or not all(verified(q) and q in spec['queries'] for q in recorded)
+                        or assigned['selected_composition'].get('tails') != [q['phrase'] for q in recorded]):
+                    result.append('错误：主副长尾与词表或下拉查验依据不一致，请重新匹配')
+                    recorded = []
+            result.extend(slot_writer.audit(title, text, facts, recorded))
         if assigned.get('writer_rule_version') == de_shoes.REVISION:
             result.extend(de_shoes.audit(title, text, facts))
         if assigned.get('writer_rule_version') == uk_upper.REVISION:

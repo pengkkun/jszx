@@ -308,6 +308,10 @@ class GenerateWorker(QThread):
                             and not (uk and shared_core_phrase(k)))
             if terms:
                 combos.add(frozenset(normalized(k) for k in terms))
+                spec = (data.get('fact_evidence') or {}).get('slots') or {}
+                if spec.get('locale') == 'DE':
+                    combos.add(slot_writer.group_signature(
+                        spec, ((g['keyword'], g.get('attributes', [])) for g in groups if g.get('keyword'))))
         return titles, keywords, combos
 
     def _batch_bank(self):

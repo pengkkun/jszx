@@ -1,10 +1,14 @@
-"""One attested search phrase, product details and independently allocated highlight groups."""
+"""Attested search phrases, product details and independently allocated highlight groups."""
 from itertools import combinations, product, islice
 from .keywords import normalized
 from .llm import AIError
 from . import pair_contract, uk_quality
 
 REVISION = 'v150_catalog_slots_1'
+
+
+def title_heads(hit):
+    return (hit['head'], hit['secondary']['head']) if 'secondary' in hit else (hit['head'],)
 
 
 def source_kind(text, phrase, anchored):
@@ -75,6 +79,11 @@ def variants(spec, head, first):
                             yield word + ' ' + row['phrase'], [k], row
     descriptions = spec.get('descriptions', {})
     if spec.get('locale') == 'DE':
+        expanded = spec.get('extended_details', {})
+        for k, detail in expanded.items():
+            yield f'{noun} mit {detail}', (k,), None
+        for a, b in combinations(expanded, 2):
+            yield f'{noun} mit {expanded[a]} und {expanded[b]}', (a, b), None
         for a, b in combinations(spec['postfix'], 2):
             left, right = spec['postfix'][a], spec['postfix'][b]
             yield f"{noun} {left} und {right.removeprefix('mit ')}", (a, b), None
@@ -112,7 +121,7 @@ def menu(spec):
     return groups
 
 
-def audit(title, text, facts):
+def audit(title, text, facts, recorded=None):
     """Rebuild valid slots on edit/export, including the boundaries of the original query."""
     spec = facts.get('slots')
     if not spec:
@@ -137,9 +146,14 @@ def audit(title, text, facts):
     for candidate, hit, _, taken in titles(spec, title):
         if candidate != title:
             continue
+        if recorded is not None:
+            primary = dict(hit)
+            second = primary.pop('secondary', None)
+            if recorded != ([primary, second] if second else [primary]):
+                continue
         for selected in product(*matches):
             used = set(taken)
-            heads = {hit['head']}
+            heads = set(title_heads(hit))
             for _, h, keys, _, _ in selected:
                 if h in heads or keys & used:
                     break
@@ -153,14 +167,20 @@ def audit(title, text, facts):
     return ['错误：请核对四词以上原长尾、商品依据及标题和亮点的重复用词']
 
 
-def highlights(spec, pool, first_head, used, reserved, combos):
-    remaining = [h for h in spec['nouns'] if h not in spec.get('title_only', ()) and h != first_head and not claims(spec, (), h) & used]
+def group_signature(spec, pairs):
+    """Ignore group order and alternate spellings of the same product facts."""
+    return frozenset((normalized(head), frozenset(claims(spec, attrs, head)))
+                     for head, attrs in pairs)
+
+
+def highlights(spec, pool, occupied_heads, used, reserved, combos):
+    remaining = [h for h in spec['nouns'] if h not in spec.get('title_only', ()) and h not in occupied_heads and not claims(spec, (), h) & used]
     for size in range(min(len(remaining), 4), 0, -1):
         found = False
         for first in remaining:
             for others in combinations([h for h in remaining if h != first], size - 1):
                 heads = (first, *others)
-                if frozenset(normalized(h) for h in heads) in combos:
+                if not spec.get('dual_first') and frozenset(normalized(h) for h in heads) in combos:
                     continue
                 implied = set().union(*(claims(spec, (), h) for h in heads))
                 lists = []
@@ -180,6 +200,10 @@ def highlights(spec, pool, first_head, used, reserved, combos):
                 def search(i, prefix, occupied, groups):
                     nonlocal budget
                     if i == size:
+                        if spec.get('dual_first') and group_signature(
+                            spec, ((g[1], g[3]) for g in groups)
+                        ) in combos:
+                            return
                         if normalized(prefix) not in reserved:
                             yield prefix, groups
                         return
@@ -209,10 +233,15 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
     contest = uk_quality.Selection(facts, obs, REVISION, prior_titles, prior_highlights)
     pool = menu(spec)
     options = []
+    had_pair_title = False
     for title, hit, keys, used in titles(spec):
+        second = hit.get('secondary')
+        had_pair_title |= bool(second)
         if normalized(title) in prior_titles:
             continue
         relevance = hit['relevance']
+        if spec.get('dual_first'):
+            relevance = (int(bool(second)), *relevance, *(second['relevance'] if second else ()))
         if 'descriptions' in spec or spec.get('locale') == 'DE':
             prefix = normalized(hit['phrase']) + ' '
             repeats = sum(t.startswith(prefix) for t in prior_titles)
@@ -232,11 +261,12 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
         if accepted is not None and rank[0] < accepted:
             break
         first = hit['head']
-        state = first, frozenset(used)
+        occupied_heads = title_heads(hit)
+        state = frozenset(occupied_heads), frozenset(used)
         if state not in memo:
-            memo[state] = list(highlights(spec, pool, first, used, prior_highlights, combos))
+            memo[state] = list(highlights(spec, pool, occupied_heads, used, prior_highlights, combos))
         for text, groups in memo[state]:
-            heads = [first, *(g[1] for g in groups)]
+            heads = [*occupied_heads, *(g[1] for g in groups)]
             exact = int(bool(groups[0][4]))
             priority = (len(heads), exact, int(facts['head_grades'][first]['grade'] == 'A'),
                         sum(facts['head_grades'][h]['grade'] == 'A' for h in heads))
@@ -244,6 +274,8 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
                         distinctive=min(20, 10 + rank[1] // 10),
                         novelty=10 - contest.history.title_penalty(title),
                         natural=15 - sum(len(g[3]) < 2 for g in groups[1:-1]))
+            if spec.get('dual_first') and frozenset(normalized(g[1]) for g in groups) in combos:
+                base['novelty'] -= 3
             contest.offer(priority, title, text, base, rank, (hit, keys, groups))
         if contest.choices:
             accepted = rank[0]
@@ -253,7 +285,12 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
         raise AIError('需复核：原长尾与现有属性无法同时满足标题 65–75 字符、亮点 110–125 字符和去重规则')
     best = contest.choices[0]
     hit, keys, groups = best.payload
-    notes = [dict(phrase=hit.get('original', hit['phrase']), operation='标题开头整条命中词库', sources=hit['sources'])]
+    heads = title_heads(hit)
+    hit = dict(hit)
+    second = hit.pop('secondary', None)
+    leads = [hit, second] if second else [hit]
+    notes = [dict(phrase=q.get('original', q['phrase']), operation='副长尾整条命中词库' if i else '标题开头整条命中词库',
+                  sources=q['sources']) for i, q in enumerate(leads)]
     cycles = []
     for text, head, _, attrs, source in groups:
         row = source or facts['head_sources'][head]
@@ -262,19 +299,25 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
         notes.append(dict(phrase=original, operation=kind, sources=row.get('sources', [])))
         cycles.append(dict(keyword=head, attributes=list(attrs), text=text,
                            exact=whole, source_kind=kind))
-    layout = dict(tails=[hit['phrase']], title_attributes=[spec['details'][k] for k in keys],
+    layout = dict(tails=[q['phrase'] for q in leads], title_attributes=[spec['details'][k] for k in keys],
                   cycle_groups=cycles)
     if spec.get('locale') == 'DE':
-        layout['title_suffix'] = best.title[len(hit['phrase']):].strip()
+        layout['title_suffix'] = best.title[len(' '.join(layout['tails'])):].strip()
         if spec.get('verified_keywords'):
             from itertools import product as combinations_of_forms
             layout['title_attributes'] = next(list(parts) for parts in combinations_of_forms(
                 *(spec['title_forms'][k] for k in keys)) if ' '.join(parts) == layout['title_suffix'])
     assigned = dict(writer_rule_version=REVISION, selected_keyword_category=product['selected_keyword_category'],
-                    backend=backend, vision_tags=obs, fact_evidence=facts, core_words=[hit['head'], *(g[1] for g in groups)],
+                    backend=backend, vision_tags=obs, fact_evidence=facts, core_words=[*heads, *(g[1] for g in groups)],
                     source_notes=notes, bank_count=len(rows), candidate_count=len(spec['queries']),
                     selected_composition=layout, search_query=hit, strategy='原长尾＋属性插槽',
                     needs_human_review=bool(facts.get('review_notes')),
                     **contest.result(), **meta)
+    if spec.get('dual_first'):
+        from .de_slots import fallback_reason
+        assigned['search_queries'] = leads
+        assigned['strategy'] = '双长尾' if second else '单长尾＋属性插槽'
+        if not second:
+            assigned['fallback_reason'] = fallback_reason(spec, had_pair_title)
     return dict(result=dict(title=best.title, highlight=best.highlight, mechanical_pass=True, issues=[]),
                 assigned=assigned)

@@ -176,6 +176,37 @@ def test_supplier_claims_require_positive_evidence():
         'summer': '夏季', 'breathable': '透气', 'canvas': '帆布'}
 
 
+def test_two_queries_need_separate_evidence_and_different_search_intents():
+    from app.de_slots import compatible_pair
+
+    def lead(phrase, head, *attrs):
+        check = dict(site='Amazon.de', delivery='测试', observed='2025-01-01', rank=1,
+                     prefix=phrase.rsplit(' ', 1)[0], phrase=phrase)
+        return dict(phrase=phrase, original=phrase, head=head, attrs=list(attrs), suggestion=check,
+                    sources=['test.xlsx!A1'], uploaded_sources=['test.xlsx!A1'])
+
+    spec = dict(nouns={'Schuhe': 'Schuhe', 'Sneaker': 'Sneaker'}, families={}, implicit={})
+    summer = lead('Schuhe Herren Sommer Leicht', 'Schuhe', 'summer', 'light')
+    slip = lead('Sneaker Herren Ohne Schnürsenkel', 'Sneaker', 'slip')
+    airy = lead('Sneaker Herren Sommer Luftig', 'Sneaker', 'summer', 'breathable')
+    assert compatible_pair(spec, slip, summer)
+    assert not compatible_pair(spec, slip, airy)
+    assert not compatible_pair(spec, summer, airy)
+    assert not compatible_pair(spec, slip, dict(summer, suggestion=None))
+    assert not compatible_pair(spec, slip, dict(summer, uploaded_sources=[]))
+
+
+def test_highlight_signature_uses_attribute_families_and_ignores_order():
+    from app.slot_writer import group_signature
+
+    spec = dict(families=de.FAMILY, implicit=de.IMPLIED)
+    first = [('Freizeitschuhe', ['round']), ('Schnürschuhe', ['heel_panel'])]
+    equivalent = [('Schnürschuhe', ['heel_contrast']), ('Freizeitschuhe', ['round'])]
+    different = [('Freizeitschuhe', ['round']), ('Schnürschuhe', ['tread'])]
+    assert group_signature(spec, first) == group_signature(spec, equivalent)
+    assert group_signature(spec, first) != group_signature(spec, different)
+
+
 def test_de_suggestion_is_not_a_workbook_or_a_search_result(tmp_path):
     from app import de_suggestions as suggestions
     store = Store(tmp_path / 'proof.db')

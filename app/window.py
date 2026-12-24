@@ -1581,16 +1581,19 @@ class MainWindow(QMainWindow):
                 heads = [head_of(part) for part in d['title'].split(TITLE_SEPARATOR) + hl.split(', ')]
                 if assign.get('writer_rule_version')==uk_upper.REVISION and not assign.get('manually_edited'):
                     heads = assign['core_words']
+                title_count = 2
                 if (assign.get('fact_evidence') or {}).get('slots'):
                     heads = assign['core_words']
-                    texts.append(f'主长尾大词：{heads[0]}　亮点大词（{len(heads)-1} 组）：' + ' / '.join(heads[1:]))
-                    texts.append('标题属性：' + ' / '.join(sel.get('title_attributes', [])))
-                    texts.append('词库命中范围为标题开头的完整长尾。后接属性按商品证据组合。词库收录不能证明实时下拉或搜索量。')
+                    title_count = len(sel.get('tails') or []) or 1
+                    texts.append('标题大词：' + ' / '.join(heads[:title_count])
+                                 + f'　亮点大词（{len(heads)-title_count} 组）：' + ' / '.join(heads[title_count:]))
+                    texts.append('标题属性：' + (' / '.join(sel.get('title_attributes', [])) or '无额外属性'))
+                    texts.append('长尾按词库原序使用。后接属性按商品证据组合。词库收录不能证明实时下拉或搜索量。')
                 elif len(heads) >= 3 and all(heads):
                     texts.append(f'标题大词：{heads[0]} / {heads[1]}　亮点大词（{len(heads)-2} 组）：' + ' / '.join(heads[2:]))
                 from .uk_head_grades import grade_lines
                 texts.extend(grade_lines((assign.get('fact_evidence') or {}).get('head_grades'), heads,
-                                         title_count=1 if (assign.get('fact_evidence') or {}).get('slots') else 2))
+                                         title_count=title_count))
             for i,t in enumerate(sel.get('tails') or [],1):
                 if t:texts.append(f'长尾{i}：{t}')
             for i,g in enumerate(sel.get('cycle_groups') or [],1):

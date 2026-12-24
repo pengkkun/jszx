@@ -68,24 +68,77 @@ TITLE_FORMS = {
 }
 
 
-def keyword_titles(spec, hit, start):
-    """Keep the original query together and append independent search attributes."""
-    if not de_suggestions.verified(hit):
-        return
+# Dative forms for two details attached to a single highlight noun. These
+# consume the same evidence keys as the existing compact forms.
+LONG_DETAILS = {
+    'flat': 'einer flachen Sohle', 'tread': 'einer profilierten Laufsohle',
+    'round': 'einer abgerundeten Schuhspitze', 'heel_loop': 'einer Zuglasche an der Ferse',
+    'padded': 'einem gepolsterten Schaftrand', 'tongue': 'einer separaten Schuhzunge',
+    'heel_panel': 'einer abgesetzten Fersenpartie', 'smooth': 'einer glatten Oberfläche',
+    'textile': 'einer textilen Struktur', 'toe_cap': 'einer aufgesetzten Zehenkappe',
+}
+
+
+def compatible_pair(spec, first, second):
+    """Require distinct applicable noun families and non-overlapping benefits."""
+    if first['head'] == second['head'] or second['head'] not in spec['nouns']:
+        return False
+    families = []
+    for hit in (first, second):
+        if not de_suggestions.verified(hit) or not precise_tail(hit['phrase']):
+            return False
+        keys = slot_writer.claims(spec, hit['attrs'], hit['head'])
+        if not keys:
+            return False
+        families.append(keys)
+    return families[0].isdisjoint(families[1])
+
+
+def fallback_reason(spec, had_pair_title):
+    if spec.get('type_conflict'):
+        return '品名与识图鞋型不一致，仅保留不涉及争议鞋型的原词，请人工核对'
+    hits = spec['queries']
+    if len(hits) < 2:
+        return '仅一条商品匹配的长尾同时命中上传词表和下拉记录'
+    if len({q['head'] for q in hits}) == 1:
+        return '已核实长尾使用相同品类词'
+    if not any(compatible_pair(spec, a, b) for a, b in combinations(hits, 2)):
+        return '不同品类词的长尾仍有卖点重叠'
+    if not had_pair_title:
+        return '双长尾无法同时满足首要卖点和标题长度要求'
+    return '双长尾未能同时通过亮点长度、证据和跨款去重检查'
+
+
+def _complete(spec, hit, start, prefix, minimum):
     available = [k for k in spec['title_forms'] if spec['families'].get(k, k) not in start]
-    for size in range(2, min(5, len(available)) + 1):
+    for size in range(minimum, min(5, len(available)) + 1):
         for keys in combinations(available, size):
-            used = slot_writer.claims(spec, [*hit['attrs'], *keys], hit['head'])
-            if used is None or not set(spec['required']) <= used:
+            extra = slot_writer.claims(spec, keys)
+            if extra is None or not set(spec['required']) <= start | extra:
                 continue
             if 'low' in keys or ('laces' in keys and 'elastic_laces' in spec['title_forms']):
                 continue
             if 'summer' in keys and ('hiking' in keys or 'casual' in keys):
                 continue
             for parts in product(*(spec['title_forms'][k] for k in keys)):
-                title = ' '.join([hit['phrase'], *parts])
+                title = ' '.join([prefix, *parts])
                 if 65 <= len(title) <= 75:
-                    yield title, hit, keys, used
+                    yield title, hit, keys, start | extra
+
+
+def keyword_titles(spec, hit, start):
+    if not de_suggestions.verified(hit):
+        return
+    if spec.get('dual_first'):
+        for other in spec['queries']:
+            if not compatible_pair(spec, hit, other):
+                continue
+            prefix = hit['phrase'] + ' ' + other['phrase']
+            if len(prefix) > 75:
+                continue
+            occupied = start | slot_writer.claims(spec, other['attrs'], other['head'])
+            yield from _complete(spec, dict(hit, secondary=other), occupied, prefix, 0)
+    yield from _complete(spec, hit, start, hit['phrase'], 2)
 
 
 def title_forms(spec, hit, start):
@@ -140,8 +193,13 @@ def named_features(name, obs):
 def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     facts = de_shoes.facts_for(product, rows, obs)
     name = product.get('name') or ''
-    if obs['category'] != 'outdoor' and re.search(r'登山鞋|徒步鞋|wanderschuh', name, re.I):
+    conflict = obs['category'] != 'outdoor' and bool(re.search(r'登山鞋|徒步鞋|wanderschuh', name, re.I))
+    if conflict:
         facts['review_notes'].insert(0, '需复核：品名指向登山或徒步鞋，识图未确认户外鞋型。请核对主图和品名。')
+        for head in ('Sneaker', 'Sportschuhe', 'Turnschuhe'):
+            if head in facts['core_heads']:
+                facts['core_heads'].remove(head)
+                facts['head_grades'][head].update(grade='C', reason='鞋型待核实，不使用运动款称呼')
     features = facts['features']
     # These are explicit words in the supplier's product name, never inferred
     # from appearance or harvested from a previous German title.
@@ -221,7 +279,8 @@ def compose(product, rows, obs, meta, reserved, highlights, backend='deepseek'):
     facts['search_anchors'] = queries
     facts['slots'] = dict(
         nouns={h: h for h in facts['core_heads']}, implicit=de_shoes.IMPLIED,
-        families=families, locale='DE', verified_keywords=True,
+        families=families, locale='DE', verified_keywords=True, dual_first=True, type_conflict=conflict,
+        extended_details={k: v for k, v in LONG_DETAILS.items() if k in features},
         title_forms={k: v for k, v in TITLE_FORMS.items() if k in features},
         details={k: WORDS[k][0] for k in TITLE_FORMS if k in features},
         modifiers={k: [v[1]] for k, v in WORDS.items() if k in features and v[1]},
