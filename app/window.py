@@ -1572,6 +1572,7 @@ class MainWindow(QMainWindow):
                     heads = assign['core_words']
                     texts.append(f'主长尾大词：{heads[0]}　亮点大词（{len(heads)-1} 组）：' + ' / '.join(heads[1:]))
                     texts.append('标题属性：' + ' / '.join(sel.get('title_attributes', [])))
+                    texts.append('词库命中范围为标题开头的完整长尾。后接属性按商品证据组合。词库收录不能证明实时下拉或搜索量。')
                 elif len(heads) >= 3 and all(heads):
                     texts.append(f'标题大词：{heads[0]} / {heads[1]}　亮点大词（{len(heads)-2} 组）：' + ' / '.join(heads[2:]))
                 from .uk_head_grades import grade_lines

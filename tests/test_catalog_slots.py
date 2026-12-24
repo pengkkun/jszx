@@ -1,5 +1,5 @@
 """Contract examples for the catalogue writer. No paid calls in this file."""
-from app import uk_slots, uk_facts
+from app import slot_writer, uk_slots, uk_facts
 from app.pair_contract import precise_tail
 
 
@@ -33,3 +33,10 @@ def test_no_unsupported_modifier_salvaged_from_source():
     rows = [{'phrase': 'fleece lined kids leggings for women'},
             {'phrase': 'fleece lined leggings for women', 'matched_alias': 'leggings'}]
     assert not uk_slots.matches(rows, ['leggings'], ['fleece'], uk_facts.LEXICON, False)
+
+
+def test_source_scope_distinguishes_whole_group_from_partial_matches():
+    assert slot_writer.source_kind('Fleece Pants', 'fleece pants', True) == (True, '亮点整组命中词库')
+    assert slot_writer.source_kind('Fleece Pants with ankle-length hems', 'fleece pants', True) == (False, '词库原词加商品属性')
+    assert slot_writer.source_kind('Glatte Sportschuhe Herren', 'Sportschuhe Herren', True) == (False, '词库原词加商品属性')
+    assert slot_writer.source_kind('Pull-On Base Layers', 'thermal base layers women', False)[1].startswith('仅品类词')

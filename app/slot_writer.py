@@ -7,6 +7,15 @@ from . import pair_contract, uk_quality
 REVISION = 'v150_catalog_slots_1'
 
 
+def source_kind(text, phrase, anchored):
+    """Only case and whitespace may differ for a whole-group match."""
+    if text.casefold().split() == phrase.casefold().split():
+        return True, '亮点整组命中词库'
+    if anchored:
+        return False, '词库原词加商品属性'
+    return False, '仅品类词有词库依据，其余按属性组合'
+
+
 def claims(spec, keys, head=None):
     """Return independent evidence families. A noun can imply a feature."""
     keys = list(keys)
@@ -230,13 +239,15 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
         raise AIError('需复核：原长尾与现有属性无法同时满足标题 65–75 字符、亮点 110–125 字符和去重规则')
     best = contest.choices[0]
     hit, keys, groups = best.payload
-    notes = [dict(phrase=hit['phrase'], operation='词库主长尾', sources=hit['sources'])]
+    notes = [dict(phrase=hit.get('original', hit['phrase']), operation='标题开头整条命中词库', sources=hit['sources'])]
     cycles = []
     for text, head, _, attrs, source in groups:
         row = source or facts['head_sources'][head]
-        notes.append(dict(phrase=row['phrase'], operation='词库关键词' if source else '属性插槽与大词',
-                          sources=row.get('sources', [])))
-        cycles.append(dict(keyword=head, attributes=list(attrs), text=text, exact=bool(source)))
+        original = row.get('original', row['phrase'])
+        whole, kind = source_kind(text, original, bool(source))
+        notes.append(dict(phrase=original, operation=kind, sources=row.get('sources', [])))
+        cycles.append(dict(keyword=head, attributes=list(attrs), text=text,
+                           exact=whole, source_kind=kind))
     layout = dict(tails=[hit['phrase']], title_attributes=[spec['details'][k] for k in keys],
                   cycle_groups=cycles)
     assigned = dict(writer_rule_version=REVISION, selected_keyword_category=product['selected_keyword_category'],
