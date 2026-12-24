@@ -20,7 +20,7 @@ from . import RELEASE_VERSION
 from .image_sheet_v087 import import_image_updates, validate_image_updates
 from .store import Store
 from .shared_bank import BankSettings
-from . import wordbank_ui, pair_contract
+from . import wordbank_ui, pair_contract, model_credentials
 from .excel_io import import_products,export_template
 from .keywords import rank_keywords
 from .llm import AIConfig,chat
@@ -200,6 +200,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.store=Store();migrate_legacy_sleepwear_to_main_catalogue(self.store)
         self.worker=None;self.background=[];self.session_key=''
+        self._key_address=None;self._temporary_key=False
         self._thumbnail_cache={};self._thumbnail_pending=set()
         self._review_preview_request=0
         self._product_image_debounce=QTimer(self)
@@ -530,19 +531,22 @@ class MainWindow(QMainWindow):
         form.addRow('',self.memory_mode)
         self.demo_mode=QCheckBox('离线演示模式（真实大标题生成不可用）')
         form.addRow('',self.demo_mode)
-        self.save_secret=QCheckBox('使用 Windows 凭据管理器保存 API Key（需安装 keyring）')
+        self.save_secret=QCheckBox('保存设置时记住此接口的 API Key（Windows 凭据管理器）')
         form.addRow('',self.save_secret)
         outer.addWidget(gb)
         row=QHBoxLayout()
         row.addWidget(button('保存设置',self.on_save_settings,True))
+        row.addWidget(button('清除此接口密钥',self.on_forget_model_key))
         row.addWidget(button('清除视觉/关键词 AI 缓存',self.on_clear_cache))
         row.addWidget(button('测试模型 API 连接',self.on_test_api))
         row.addWidget(button('配置 Kimi 托管智能体',self.exp_kimi))
         row.addStretch();outer.addLayout(row)
         thinking_note=QLabel('DeepSeek 官方 API：思考模式已关闭；正式大标题由程序组合；AI自主生成实验由模型独立写短标题与亮点。')
         thinking_note.setWordWrap(True);thinking_note.setObjectName('muted');outer.addWidget(thinking_note)
-        self.api_status=QLabel('API Key 默认仅保存在当前运行进程内；勾选后优先使用操作系统安全凭据存储。')
+        self.api_status=QLabel()
         self.api_status.setObjectName('muted');self.api_status.setWordWrap(True);outer.addWidget(self.api_status)
+        self.base_edit.textChanged.connect(self._model_address_changed)
+        self.base_edit.editingFinished.connect(self.load_model_key)
         outer.addStretch()
 
     def build_ai_experiment(self):
@@ -663,7 +667,56 @@ class MainWindow(QMainWindow):
         path,_=QFileDialog.getSaveFileName(self,'保存独立实验报告','AI实验_'+self.exp_result['sku']+'.json','JSON (*.json)')
         if path:self.guard(lambda:save_report(self.exp_result,path))
 
+    def _model_address_changed(self):
+        self.key_edit.clear()
+        self.session_key=''
+        self._key_address=None
+        self._temporary_key=False
+        self.save_secret.setChecked(False)
+        self.key_edit.setPlaceholderText('确认接口地址后自动检查已保存的密钥')
+        self.api_status.setText('更换接口时不会沿用其他接口的密钥。')
+
+    def load_model_key(self):
+        address=self.base_edit.text().strip()
+        if address == self._key_address and self.session_key:
+            return
+        self._key_address=address
+        self.session_key=''
+        self._temporary_key=False
+        try:
+            official=model_credentials.scope(address)==model_credentials.OFFICIAL
+            self.session_key=model_credentials.read(address)
+        except ValueError:
+            self.api_status.setText('请填写有效的 API Base URL。')
+            return
+        except Exception:
+            self.api_status.setText('无法读取凭据管理器，可输入临时密钥。')
+            return
+        self.save_secret.setChecked(bool(self.session_key) or official)
+        if self.session_key:
+            self.key_edit.setPlaceholderText('已绑定，留空沿用，输入新密钥可替换')
+            self.api_status.setText('已读取 Windows 凭据。软件和复测将自动使用此接口的密钥。')
+        else:
+            self.key_edit.setPlaceholderText('粘贴你自己的 API Key')
+            self.api_status.setText('勾选记住并保存设置后，下次自动读取。取消勾选不会删除已保存的密钥。')
+
+    def on_forget_model_key(self):
+        if QMessageBox.question(self,'清除 API Key','从当前 Windows 用户的凭据管理器和本窗口中清除此接口的密钥？',
+                                QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:
+            return
+        try:
+            model_credentials.forget(self.base_edit.text())
+        except Exception:
+            self.warn('清除失败','未能确认密钥已从凭据管理器删除，请检查接口地址和系统凭据。')
+            return
+        self._model_address_changed()
+        self.save_secret.setChecked(False)
+        self.key_edit.setPlaceholderText('粘贴你自己的 API Key')
+        self.api_status.setText('已清除此接口的密钥。')
+
     def config(self):
+        if self._key_address!=self.base_edit.text().strip() or (not self.session_key and not self.key_edit.text()):
+            self.load_model_key()
         return AIConfig(base_url=self.base_edit.text().strip(),
                         api_key=self.key_edit.text().strip() or self.session_key,
                         model=self.model_edit.text().strip(),vision_model=self.vision_edit.text().strip(),
@@ -684,20 +737,29 @@ class MainWindow(QMainWindow):
             except (ValueError,TypeError):pass
         self.memory_mode.setChecked(self.store.setting('ai_learning_memory_enabled','1')!='0')
         self.demo_mode.setChecked(self.store.setting('demo')=='1')
-        try:
-            import keyring
-            self.session_key=keyring.get_password('AmazonCopyStudio','user_api_key') or ''
-            if self.session_key:self.key_edit.setText(self.session_key)
-        except Exception:pass
+        self.load_model_key()
         path=self.store.setting('template')
         self.template_path.setText(path)
         if path:
             p=Path(path);self.output_path.setText(str(p.with_name(p.stem+'_AI回填'+p.suffix)))
 
     def on_save_settings(self):
-        if not self.key_edit.text().strip().isascii():
-            self.warn('API Key 格式不正确', '密钥含非 ASCII 字符，请检查粘贴内容。设置尚未保存。')
+        entered=self.key_edit.text().strip()
+        if not entered and self._temporary_key and self.save_secret.isChecked():
+            entered=self.session_key
+        if not entered.isascii() or any(c.isspace() for c in entered):
+            self.warn('API Key 格式不正确', '请检查密钥中是否包含空格或非 ASCII 字符。设置尚未保存。')
             return
+        address=self.base_edit.text().strip()
+        if entered and self.save_secret.isChecked():
+            try:
+                model_credentials.save(address,entered)
+            except ValueError:
+                self.warn('设置未保存','请检查 API 地址与密钥格式。')
+                return
+            except Exception:
+                self.warn('设置未保存','凭据管理器写入或读回失败。可以取消勾选，仅在本次运行中使用。')
+                return
         for key,val in {'base_url':self.base_edit.text(),'model':self.model_edit.text(),
                         'vision_model':self.vision_edit.text(),
                         'concurrency':self.concurrent.value(),'demo':int(self.demo_mode.isChecked()),
@@ -705,21 +767,17 @@ class MainWindow(QMainWindow):
                         'extra_match_passes':self.extra_match_passes.value(),
                         'ai_learning_memory_enabled':int(self.memory_mode.isChecked())}.items():
             self.store.save_setting(key,val)
-        self.session_key=self.key_edit.text().strip()
-        if self.save_secret.isChecked():
-            try:
-                import keyring
-                keyring.set_password('AmazonCopyStudio','user_api_key',self.session_key)
-                self.api_status.setText('已保存至操作系统凭据管理器（未写入 SQLite）')
-            except Exception as exc:
-                self.warn('凭据存储失败',f'设置已保存，但 API Key 仅保留在本次运行内：{exc}')
-        else:
-            # If a key was previously saved, prevent stale key being loaded on restart.
-            try:
-                import keyring
-                keyring.delete_password('AmazonCopyStudio','user_api_key')
-            except Exception:pass
-            self.api_status.setText('设置已保存。API Key 仅在本次运行内有效。')
+        if entered:
+            self.session_key=entered
+            self._key_address=address
+            self._temporary_key=not self.save_secret.isChecked()
+            self.key_edit.clear()
+            if self.save_secret.isChecked():
+                self.key_edit.setPlaceholderText('已绑定，留空沿用，输入新密钥可替换')
+                self.api_status.setText('已保存并读回 Windows 凭据，下次自动使用。')
+            else:
+                self.key_edit.setPlaceholderText('本次运行使用临时密钥')
+                self.api_status.setText('临时密钥仅本次有效，已保存的凭据未更改。')
         self.set_status('AI 设置已保存')
 
     def launch_background(self,fn,args,callback,description='正在处理'):
