@@ -144,7 +144,8 @@ def matches(facts, rows):
                     or len(lead['phrase']) + 1 + len(q['phrase']) > 75):
                 continue
             other = slot_writer.claims(spec, lead['attrs'], lead['head'])
-            if other and keys.isdisjoint(other):
+            if (other and keys.isdisjoint(other) and not de_slots.precision_issue(spec, q)
+                    and not de_slots.precision_issue(spec, lead) and de_slots.distinct_points(spec, q, lead)):
                 partners.append(lead['phrase'])
         hits.append(dict(phrase=q['phrase'], end=row['end'], partners=partners))
     return hits

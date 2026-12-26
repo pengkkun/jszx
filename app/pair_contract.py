@@ -59,6 +59,14 @@ def errors(title, bullets, assigned, *, candidate=False):
                     or not all(verified(q) and q in spec.get('queries', ()) for q in recorded)
                     or (assigned.get('selected_composition') or {}).get('tails') != [q['phrase'] for q in recorded]):
                 return result + ['错误：主副长尾与词表或下拉查验依据不一致，请重新匹配']
+            from . import de_slots
+            issues = [f"错误：长尾 {i}「{lead['phrase']}」{issue}，请重新匹配"
+                      for i, lead in enumerate(recorded, 1)
+                      if (issue := de_slots.precision_issue(spec, lead))]
+            if issues:
+                return result + issues
+            if not de_slots.distinct_points(spec, *recorded):
+                return result + ['错误：两条长尾未分别命中不同的核心购买需求，请重新匹配']
         if assigned.get('writer_rule_version') == slot_writer.REVISION:
             result.extend(slot_writer.audit(title, text, facts, recorded))
         if assigned.get('writer_rule_version') == de_shoes.REVISION:

@@ -315,7 +315,8 @@ def review_lines(assigned):
         if query.get('reference'):
             lines.append('与本款自建标题开头一致')
         if query.get('suggestion'):
-            from . import de_aba, de_season, de_traffic
+            from . import de_aba, de_season, de_slots, de_traffic
+            spec = assigned['fact_evidence'].get('slots') or {}
             window = (assigned.get('fact_evidence') or {}).get('season_window', {})
             if window.get('evidence'):
                 lines.append(f"商品适用季节　{window['label']} · 供货品名「{' / '.join(window['evidence'])}」")
@@ -326,6 +327,11 @@ def review_lines(assigned):
                 lines.append(f'标题可用的双长尾需求组合　{count} 种，已合并同义词序和属性后缀')
             for i, lead in enumerate(leads, 1):
                 check = lead['suggestion']
+                if spec.get('verified_keywords'):
+                    points = ' / '.join(de_slots.tail_points(spec, lead)) or '无'
+                    issue = de_slots.precision_issue(spec, lead)
+                    lines.append(f"长尾 {i}「{lead['phrase']}」原词直接命中卖点　{points}"
+                                 + (f' · 未通过　{issue}' if issue else ''))
                 profile = lead.get('profile')
                 if profile:
                     demand = ('命中 ABA 周榜' if lead.get('aba_board') else
@@ -342,7 +348,6 @@ def review_lines(assigned):
                 if lead.get('traffic'):
                     lines.append('原词周报 · ' + de_traffic.describe(lead['traffic']))
             lines.append('下拉位置仅对应此次输入，不代表搜索量。标题按关键词组合，语序评分仅用于亮点。')
-            spec = assigned['fact_evidence'].get('slots') or {}
             if spec.get('check_shared_words'):
                 from .de_slots import repeated_terms
                 for other in anchors:
@@ -350,6 +355,7 @@ def review_lines(assigned):
                         continue
                     check = other['suggestion']
                     reason = '仅可作副长尾' if other.get('secondary_only') else '其他候选'
+                    reason = de_slots.precision_issue(spec, other) or reason
                     if len(leads) == 1:
                         shared = repeated_terms(query, other)
                         if query['head'] == other['head']:

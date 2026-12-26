@@ -134,6 +134,26 @@ def repeated_terms(first, second):
             set(normalized(second['phrase']).split())) - {'herren'}
 
 
+def tail_points(spec, hit):
+    """Only count facts expressed by the exact query, never the suffix or highlight."""
+    expressed = set(hit['attrs']) | {spec['implicit'].get(hit['head'])}
+    return [NEEDS.get(k, k) for k in spec.get('selling_points', ())[:3] if k in expressed]
+
+
+def precision_issue(spec, hit):
+    if not tail_points(spec, hit):
+        return '原词未命中本款前三卖点'
+    broad = {'breathable', 'light', 'casual'} | de_season.MONTHS.keys()
+    if hit['head'] == 'Schuhe' and set(hit['attrs']) <= broad:
+        return 'Schuhe 只限定季节、轻便、透气或休闲，缺具体鞋型或结构'
+    return ''
+
+
+def distinct_points(spec, first, second):
+    a, b = (_topics(tail_points(spec, q)) for q in (first, second))
+    return bool(a - b and b - a)
+
+
 def compatible_pair(spec, first, second):
     """Require distinct applicable noun families and non-overlapping benefits."""
     if first['head'] == second['head'] or any(h['head'] not in spec['nouns'] for h in (first, second)):
@@ -146,17 +166,25 @@ def compatible_pair(spec, first, second):
         if not keys:
             return False
         families.append(keys)
-    return families[0].isdisjoint(families[1]) and not repeated_terms(first, second)
+    return (families[0].isdisjoint(families[1]) and not repeated_terms(first, second)
+            and not precision_issue(spec, first) and not precision_issue(spec, second)
+            and distinct_points(spec, first, second))
 
 
 def rejection_reason(spec, had_pair_title):
     if spec.get('type_conflict'):
         return '品名与识图鞋型不一致，无法组成双长尾，请核对鞋型'
-    hits = spec['queries']
+    hits = [q for q in spec['queries'] if not precision_issue(spec, q)]
+    points = '、'.join(NEEDS.get(k, k) for k in spec.get('selling_points', ())[:3])
+    if not hits:
+        return f"需补词，{len(spec['queries'])} 条已核验原词都未通过精准度检查。本款卖点为{points}，两条原词须各自命中不同卖点，泛词 Schuhe 不能只配季节或宽泛属性"
     if len(hits) < 2:
-        return f'需补词，仅「{hits[0]["phrase"]}」同时匹配商品、上传词表和下拉记录，缺另一品类词的四词长尾'
+        return f'需补词，只有「{hits[0]["phrase"]}」通过精准度检查。本款卖点为{points}，缺另一品类词且命中不同卖点的四词长尾'
     if len({q['head'] for q in hits}) == 1:
-        return f'需补词，{len(hits)} 条已核实长尾都使用 {hits[0]["head"]}，缺另一品类词的四词长尾'
+        covered = set().union(*(tail_points(spec, q) for q in hits))
+        missing = '、'.join(NEEDS.get(k, k) for k in spec['selling_points'] if NEEDS.get(k, k) not in covered)
+        return (f'需补词，{len(hits)} 条通过精准度检查的长尾都使用 {hits[0]["head"]}，缺另一品类词的四词长尾'
+                + (f'。尚未覆盖的卖点为{missing}' if missing else ''))
     if not any(compatible_pair(spec, a, b) for a, b in combinations(hits, 2)):
         repeated = sorted({w for a, b in combinations(hits, 2) if a['head'] != b['head']
                            for w in repeated_terms(a, b)})
@@ -248,7 +276,8 @@ def search_rank(spec, first, second, repeats):
     # Otherwise protect ranked coverage and the product-specific opening,
     # then compare seasonal ranks before current rank and year-round volume.
     current = (board[0], board[2]) if seasonal else board
-    return (len(seasonal), current, int(a['demand']) + int(b['demand']),
+    return (len(seasonal), current, int(first['head_first'] and first['head'] != 'Schuhe'),
+            int(a['demand']) + int(b['demand']),
             int(a['strong']) + int(b['strong']), len(needs),
             *first['relevance'][:3],
             -sum(q.get('prior_intent', 0) for q in (first, second)),
