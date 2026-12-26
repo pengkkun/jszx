@@ -262,6 +262,34 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
 
 
 def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts):
+    if facts['slots'].get('tier') != 'strict':
+        return _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts)
+    from . import de_slots
+    failures = []
+    for attempt in de_slots.attempts(facts):
+        spec = attempt['slots']
+        tier = spec['tier']
+        try:
+            rep = _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, attempt)
+        except NoCombination as exc:
+            failures.append(de_slots.STRATEGIES[tier] + ' · ' + str(exc))
+            continue
+        assigned = rep['assigned']
+        assigned.update(strategy=de_slots.STRATEGIES[tier], composition_tier=tier)
+        if attempt.get('closure_warning'):
+            rep['result']['issues'].append(attempt['closure_warning'])
+        if failures:
+            assigned.update(fallback_reason=' / '.join(failures), needs_human_review=True)
+            rep['result']['issues'].append('请复核二次组合 · ' + assigned['strategy'])
+        return rep
+    raise AIError('未找到符合商品证据及长度要求的组合。' + ' / '.join(failures))
+
+
+class NoCombination(AIError):
+    """Only an exhausted candidate set permits a retry at a lower tier."""
+
+
+def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts):
     spec = facts['slots']
     if not spec['queries']:
         raise AIError('需复核：没有符合商品依据的四词以上原长尾，请补充对应词库')
@@ -281,7 +309,7 @@ def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights
             repeats = sum(t.startswith(prefix) for t in prior_titles)
             if spec.get('dual_first'):
                 from .de_slots import search_rank, detail_rank
-                if not second:
+                if not second and spec.get('tier') != 'sample':
                     continue
                 relevance = (search_rank(spec, hit, second, repeats), detail_rank(spec, hit, second, keys))
             else:
@@ -327,7 +355,12 @@ def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights
     if not contest.choices:
         if spec.get('dual_first'):
             from .de_slots import rejection_reason
-            raise AIError('未出稿，德国男鞋必须有两条独立长尾。' + rejection_reason(spec, had_pair_title))
+            if spec.get('tier') == 'sample':
+                raise NoCombination('原词与可核实属性无法同时满足标题和亮点长度及去重要求')
+            if spec.get('tier') == 'support':
+                raise NoCombination('无可通过长度和去重检查的互补组合' if had_pair_title else
+                                    '缺少不同鞋类词、不同需求且不重复用词的两条原词')
+            raise NoCombination(rejection_reason(spec, had_pair_title))
         raise AIError('需复核：原长尾与现有属性无法同时满足标题 65–75 字符、亮点 110–125 字符和去重规则')
     best = contest.choices[0]
     hit, keys, groups = best.payload
@@ -367,7 +400,7 @@ def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights
                     needs_human_review=bool(facts.get('review_notes')),
                     **contest.result(), **meta)
     if spec.get('dual_first'):
-        if len(leads) != 2:
+        if len(leads) != (1 if spec.get('tier') == 'sample' else 2):
             raise AIError('未出稿，德国男鞋缺少第二条已核实长尾')
         assigned['search_queries'] = leads
         assigned['strategy'] = '双长尾'

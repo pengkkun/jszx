@@ -152,7 +152,7 @@ def inspect_aba(window):
         summary = f"{board['start']} 至 {board['end']} · 去重 {len(board['rows'])} 条"
         summary += ' · 优先参与选词' if valid else ' · 已过期，仅供查看'
     layout.addWidget(QLabel(summary + '　周报结束超过 14 天后停止优先排序。'))
-    layout.addWidget(QLabel('榜单只影响合格双长尾的排序。生成时按当批所选词表、下拉记录和商品证据重新筛选。'))
+    layout.addWidget(QLabel('榜单只影响当前档位的原词排序。生成时按当批所选词表、下拉记录和商品证据重新筛选。'))
     row = QHBoxLayout()
     layout.addLayout(row)
     seeds = QComboBox()

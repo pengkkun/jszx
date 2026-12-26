@@ -1,3 +1,5 @@
+> 0.10.75 德国男鞋改为分档出稿，覆盖下文“缺一不出稿”的规则。de_allocation.Plan 不再因首轮零组合提前失败。de_slots.attempts 和 slot_writer.compose_prepared 在本轮没有完整可用稿时依次尝试 strict、support、sample。每档都使用相同的商品事实、四词原词和下拉记录。互补档至少一段直接命中前三卖点，范本档只记录一条原词和独立的属性插槽。旧稿没有 tier 时按精准双长尾审核。确认和导出必须通过 pair_contract.errors 和 slot_writer.audit 的原档复核。
+
 > 0.10.74 德国男鞋的双长尾须经过 app/de_slots.py 的 precision_issue 和 distinct_points。两段从各自原词的 attrs 和品类隐含属性直接匹配前三卖点，不接受后补属性、亮点或 ABA 流量替代。仅有季节、轻便、透气或休闲等宽泛限定的 Schuhe 不合格。通过 app/pair_contract.py 对旧稿作相同复核。其他站点仍共用原四词长度检查。
 
 > 0.10.73 德国男鞋在 app/de_season.py 解析供货品名中的适用季节，按近 52 周原词周报的周三归月。至少两周返回排名、明细完整且截止日在过去 28 天内才加权。缺值不计零。app/de_slots.py 在合格双长尾之间比较同季覆盖、当前周榜及商品匹配等条件。正式词源和扩展候选仍隔离。旧记录没有 weekly 时保留原排序。app/de_shoes.py 增加鞋面穿脱结构识别要求，自建标题只可提示冲突或作为选词参考。

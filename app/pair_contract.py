@@ -50,23 +50,29 @@ def errors(title, bullets, assigned, *, candidate=False):
         recorded = None
         if german and not candidate:
             from .de_suggestions import verified
+            from . import de_slots
             recorded = assigned.get('search_queries')
+            tier = spec.get('tier', 'strict')
+            if (tier not in de_slots.STRATEGIES or tier != assigned.get('composition_tier', 'strict')
+                    or (tier != 'strict' and not assigned.get('fallback_reason'))
+                    or (tier == 'support' and spec.get('type_conflict'))):
+                return result + ['错误：德国男鞋组合等级与复核依据不一致，请重新生成']
             if (assigned.get('writer_rule_version') != slot_writer.REVISION
                     or not spec.get('verified_keywords') or spec.get('locale') != 'DE'
-                    or not isinstance(recorded, list) or len(recorded) != 2):
-                return result + ['错误：德国男鞋须有两条独立的四词以上长尾及各自的词表和下拉证据，请重新生成']
+                    or not isinstance(recorded, list) or len(recorded) != (1 if tier == 'sample' else 2)):
+                return result + ['错误：德国男鞋原词数量或组合依据不符合当前模式，请重新生成']
             if (recorded[0] != assigned.get('search_query')
                     or not all(verified(q) and q in spec.get('queries', ()) for q in recorded)
                     or (assigned.get('selected_composition') or {}).get('tails') != [q['phrase'] for q in recorded]):
                 return result + ['错误：主副长尾与词表或下拉查验依据不一致，请重新匹配']
-            from . import de_slots
-            issues = [f"错误：长尾 {i}「{lead['phrase']}」{issue}，请重新匹配"
-                      for i, lead in enumerate(recorded, 1)
-                      if (issue := de_slots.precision_issue(spec, lead))]
-            if issues:
-                return result + issues
-            if not de_slots.distinct_points(spec, *recorded):
-                return result + ['错误：两条长尾未分别命中不同的核心购买需求，请重新匹配']
+            if tier == 'strict':
+                issues = [f"错误：长尾 {i}「{lead['phrase']}」{issue}，请重新匹配"
+                          for i, lead in enumerate(recorded, 1)
+                          if (issue := de_slots.precision_issue(spec, lead))]
+                if issues:
+                    return result + issues
+                if not de_slots.distinct_points(spec, *recorded):
+                    return result + ['错误：两条长尾未分别命中不同的核心购买需求，请重新匹配']
         if assigned.get('writer_rule_version') == slot_writer.REVISION:
             result.extend(slot_writer.audit(title, text, facts, recorded))
         if assigned.get('writer_rule_version') == de_shoes.REVISION:

@@ -225,8 +225,8 @@ class GenerateWorker(QThread):
                         from . import de_suggestions, de_traffic
                         group['de_suggestions'] = de_suggestions.load(self.store)
                         verified = de_suggestions.uploaded(scoped_bank).keys() & group['de_suggestions'].keys()
-                        if len(verified) < 2:
-                            return '失败',f'需补词，当前上传词表仅有 {len(verified)} 条已查验的德国站下拉长尾，至少需要两条。未调用识图'
+                        if not verified:
+                            return '失败','需补词，当前上传词表没有已查验的德国站下拉长尾。未调用识图'
                         group['de_traffic'] = de_traffic.load(self.store)
                         group['de_aba'] = self.de_aba
                     else:
@@ -240,7 +240,7 @@ class GenerateWorker(QThread):
                         plan = Plan.prepare(group, scoped_bank, obs, meta,
                                             lambda facts: self._review_expansion(sku, facts))
                         if self._plan_de_batch:
-                            self.log.emit(f'{sku} 有 {plan.pair_count} 种双长尾需求组合，等待跨款分配')
+                            self.log.emit(f'{sku} 有 {plan.pair_count} 种精准双长尾组合，等待跨款分配')
                             return '待分配', plan
                         return self._save_de_plan(sku, plan)
                     with self._allocation_lock:
@@ -321,7 +321,8 @@ class GenerateWorker(QThread):
         issues = list(dict.fromkeys(issues + hard))
         self.store.save_draft(sku,title,[highlight],assigned,issues,approved=False)
         if res.get('mechanical_pass') and not hard:
-            return '完成',f'主体及 {len(members)-1} 个变体共用短标题亮点；{len(issues)} 项人工确认提醒'
+            strategy = assigned['strategy'] + ' · ' if assigned.get('composition_tier') else ''
+            return '完成',strategy + f'主体及 {len(members)-1} 个变体共用短标题亮点；{len(issues)} 项人工确认提醒'
         return '失败','短标题亮点未通过基础审核：'+('；'.join(issues[:3]) or '无具体诊断')
 
     def _allocations(self, category, sku, drafts=None):

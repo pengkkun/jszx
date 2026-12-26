@@ -1,4 +1,4 @@
-"""Two independently verified German queries, optional details and highlight groups."""
+"""German verified queries, tiered composition and evidence-backed details."""
 import re
 from itertools import combinations, product
 from . import de_search, de_shoes, de_suggestions, de_season, slot_writer
@@ -85,9 +85,21 @@ LONG_DETAILS = {
 
 def single_group(spec, row):
     """Keep one attested head when all other shoe nouns are used or excluded."""
-    if not row['phrase'].startswith('Herren ') or row['attrs']:
+    if row['attrs']:
         return
     details = spec['extended_details']
+    if spec.get('tier') in ('support', 'sample'):
+        # When the title already covers all selling points, a single remaining
+        # noun can carry three other observed details without repeating a claim.
+        for attrs in combinations(details, 3):
+            if slot_writer.claims(spec, attrs, row['head']) is None:
+                continue
+            a, b, c = (details[k] for k in attrs)
+            text = f"{row['phrase']} mit {a} und {b} sowie {c}"
+            if 110 <= len(text) <= 125:
+                yield text, attrs, row
+    if not row['phrase'].startswith('Herren '):
+        return
     # Prefer functional features to decorative trim in a one-group highlight.
     compact = {
         'flat': 'flacher Sohle', 'tread': 'profilierter Laufsohle',
@@ -154,6 +166,9 @@ def distinct_points(spec, first, second):
     return bool(a - b and b - a)
 
 
+STRATEGIES = {'strict': '精准双长尾', 'support': '互补双长尾', 'sample': '范本单长尾＋属性'}
+
+
 def compatible_pair(spec, first, second):
     """Require distinct applicable noun families and non-overlapping benefits."""
     if first['head'] == second['head'] or any(h['head'] not in spec['nouns'] for h in (first, second)):
@@ -166,9 +181,32 @@ def compatible_pair(spec, first, second):
         if not keys:
             return False
         families.append(keys)
-    return (families[0].isdisjoint(families[1]) and not repeated_terms(first, second)
-            and not precision_issue(spec, first) and not precision_issue(spec, second)
+    if not families[0].isdisjoint(families[1]) or repeated_terms(first, second):
+        return False
+    if spec.get('tier') == 'support':
+        # One query may describe another verified shopping need outside the top three.
+        # The suffix still cannot supply the only direct selling point.
+        a, b = (_topics(query_profile(spec, q)['needs']) for q in (first, second))
+        return bool(a - b and b - a and (tail_points(spec, first) or tail_points(spec, second)))
+    return (not precision_issue(spec, first) and not precision_issue(spec, second)
             and distinct_points(spec, first, second))
+
+
+def attempts(facts):
+    """Retry only composition. Never change product facts, source queries or vision usage."""
+    spec = facts['slots']
+    yield facts
+    if spec.get('tier') != 'strict':
+        return
+    if not spec.get('type_conflict'):
+        yield dict(facts, slots=dict(spec, tier='support'))
+    # The reference titles often use a single full opening followed by evidence.
+    # Permit a wider range of confirmed details for this final pass.
+    forms = dict(spec['title_forms'])
+    for key, values in spec['sample_forms'].items():
+        if key in NEEDS and key not in ('casual', 'low'):
+            forms.setdefault(key, values)
+    yield dict(facts, slots=dict(spec, tier='sample', title_forms=forms))
 
 
 def rejection_reason(spec, had_pair_title):
@@ -265,6 +303,11 @@ def search_rank(spec, first, second, repeats):
     """Compare both complete queries before considering any trailing detail."""
     from .de_aba import priority
     from .de_traffic import pair_priority
+    if second is None:
+        return (int(first['reference']), int(bool(tail_points(spec, first))),
+                int(first['head_first']), int(first['head'] != 'Schuhe'),
+                priority(first, None), de_season.strength(first.get('season')),
+                -repeats, pair_priority(first, None), *first['relevance'])
     a, b = first['profile'], second['profile']
     needs = _topics(a['needs'] + b['needs'])
     selling = set(a['selling']) | set(b['selling'])
@@ -289,10 +332,11 @@ def search_rank(spec, first, second, repeats):
 
 def detail_rank(spec, first, second, keys):
     """Reward a new fact once, with the actual top selling points first."""
-    covered = _topics(first['profile']['needs'] + second['profile']['needs'])
+    leads = [first, second] if second else [first]
+    covered = _topics(n for q in leads for n in q['profile']['needs'])
     added = _topics(NEEDS[k] for k in keys) - covered
     selling = spec['selling_points']
-    points = point_locations(spec, [first, second], keys)
+    points = point_locations(spec, leads, keys)
     # Never let two words from the same need outscore two different needs.
     return (tuple(int(k in points) for k in selling[:2]), len(added),
             len(points), -len(keys))
@@ -317,6 +361,14 @@ def _complete(spec, hit, start, prefix):
 
 def keyword_titles(spec, hit, start):
     if hit.get('secondary_only') or not de_suggestions.verified(hit):
+        return
+    if spec.get('tier') == 'sample':
+        if spec.get('type_conflict') and (hit['head'] != 'Schuhe' or set(hit['attrs']) != {'slip'}):
+            return
+        if hit['attrs']:
+            yield from _complete(spec, hit, start, hit['phrase'])
+        return
+    if spec.get('type_conflict'):
         return
     for other in spec['queries']:
         if not compatible_pair(spec, hit, other):
@@ -378,12 +430,26 @@ def named_features(name, obs):
 
 
 def prepare(product, rows, obs):
-    if 'slip' in obs['visible']:
+    name = product.get('name') or ''
+    ref = product.get('search_reference') or ''
+    no_laces = re.search('无鞋带|免系带|无系带', name)
+    explicit_laces = re.search('系带|鞋带', name) and not no_laces
+    # Conflicting evidence rules out both closure claims, including implied
+    # shoe nouns. Filter before ranking so another supported fact can take over.
+    ref_slip = re.search(r'\b(slip[ -]?on|ohne schnürsenkel|schnürsenkellos)\b', ref, re.I)
+    closure_conflict = bool(('slip' in obs['visible'] and explicit_laces) or
+                            ('laces' in obs['visible'] and (no_laces or (not explicit_laces and ref_slip))))
+    if closure_conflict:
+        disputed = {'slip', 'laces', 'elastic_inserts', 'tongue', 'eyelets'}
+        obs = dict(obs, visible=[k for k in obs['visible'] if k not in disputed])
+    elif 'slip' in obs['visible']:
         # The model can tag a continuous vamp as a separate tongue. Exclude
         # lace-specific details before ranking, including on cached observations.
         obs = dict(obs, visible=[k for k in obs['visible'] if k not in ('tongue', 'eyelets')])
     facts = de_shoes.facts_for(product, rows, obs)
-    name = product.get('name') or ''
+    if closure_conflict:
+        facts['closure_warning'] = '鞋带识别与品名或同款范本冲突，已排除系带与免系带相关词，请核图。'
+        facts['review_notes'].insert(0, facts['closure_warning'])
     conflict = obs['category'] != 'outdoor' and bool(re.search(r'登山鞋|徒步鞋|wanderschuh', name, re.I))
     if conflict:
         facts['review_notes'].insert(0, '需复核：品名指向登山或徒步鞋，识图未确认户外鞋型。请核对主图和品名。')
@@ -398,15 +464,6 @@ def prepare(product, rows, obs):
     seasons = de_season.period(named)
     facts['season_window'] = dict(label=de_season.label(seasons),
                                   evidence=list(dict.fromkeys(named[k] for k in seasons)))
-    ref = product.get('search_reference') or ''
-    # A contradictory reference can flag a photo for review, never supply a feature.
-    no_laces = re.search('无鞋带|免系带|无系带', name)
-    explicit_laces = re.search('系带|鞋带', name) and not no_laces
-    if 'laces' in features and (no_laces or (not explicit_laces and re.search(
-            r'\b(slip[ -]?on|ohne schnürsenkel|schnürsenkellos)\b', ref, re.I))):
-        raise AIError('需复核：识图为系带鞋，品名或同款自建标题提示免系带，请检查鞋面图片')
-    if 'slip' in features and explicit_laces:
-        raise AIError('需复核：品名提及鞋带，图片识别为无系带，未使用冲突的穿脱方式')
     if 'laces' in features and '松紧系带' in name and '非松紧系带' not in name:
         named['elastic_laces'] = '松紧系带'
     # A side view alone can make a flat shoe look raised. Omit disputed
@@ -517,16 +574,16 @@ def prepare(product, rows, obs):
         raise AIError('需复核：没有符合商品依据的四词以上主长尾，请补充对应词库和下拉记录')
     facts['pending_suggestions'] = pending
     facts['search_anchors'] = queries
-    forms, layout = sample_layout(ref or '', features)
+    sample_forms, layout = sample_layout(ref or '', features)
     # Only specific, supported product details may complete a new title.
     # Older drafts keep their own stored forms for edit/export checks.
-    forms = {k: v for k, v in forms.items() if k in NEEDS and
+    forms = {k: v for k, v in sample_forms.items() if k in NEEDS and
              (k in selling or weights.get(k, 0) >= 70)}
     facts['slots'] = dict(
         nouns={h: h for h in facts['core_heads']}, implicit=de_shoes.IMPLIED,
         families=families, locale='DE', verified_keywords=True, dual_first=True, type_conflict=conflict,
         extended_details={k: v for k, v in LONG_DETAILS.items() if k in features},
-        title_forms=forms, sample_layout=layout, single_group_details=True,
+        title_forms=forms, sample_layout=layout, sample_forms=sample_forms, tier='strict', single_group_details=True,
         qualifiers={'Schnürschuhe': 'elastic_laces'} if 'elastic_laces' in features else {},
         details={k: WORDS[k][0] for k in TITLE_FORMS if k in features},
         modifiers={k: [v[1]] for k, v in WORDS.items() if k in features and v[1]},

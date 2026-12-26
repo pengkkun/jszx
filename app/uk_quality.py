@@ -324,14 +324,14 @@ def review_lines(assigned):
                 lines.append('品名未限定适用季节，未按季节排序')
             count = (assigned.get('selected_composition') or {}).get('intent_pair_count')
             if count is not None:
-                lines.append(f'标题可用的双长尾需求组合　{count} 种，已合并同义词序和属性后缀')
+                lines.append(f'首轮可用的双长尾需求组合　{count} 种，已合并同义词序和属性后缀')
             for i, lead in enumerate(leads, 1):
                 check = lead['suggestion']
                 if spec.get('verified_keywords'):
                     points = ' / '.join(de_slots.tail_points(spec, lead)) or '无'
                     issue = de_slots.precision_issue(spec, lead)
                     lines.append(f"长尾 {i}「{lead['phrase']}」原词直接命中卖点　{points}"
-                                 + (f' · 未通过　{issue}' if issue else ''))
+                                 + (f' · 精准档未通过　{issue}' if issue else ''))
                 profile = lead.get('profile')
                 if profile:
                     demand = ('命中 ABA 周榜' if lead.get('aba_board') else

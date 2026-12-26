@@ -4,7 +4,6 @@ from dataclasses import dataclass
 
 from . import de_shoes, de_slots, de_suggestions, slot_writer
 from .keywords import normalized
-from .llm import AIError
 
 
 def intent(query):
@@ -21,7 +20,7 @@ def record_usage(facts, drafts, sku, prior_titles):
                 or normalized(draft['title']) not in prior_titles):
             continue
         leads = data.get('search_queries') or []
-        if len(leads) != 2 or not all(de_suggestions.verified(q) and q.get('head')
+        if len(leads) != (1 if data.get('composition_tier') == 'sample' else 2) or not all(de_suggestions.verified(q) and q.get('head')
                                       and q.get('attrs') for q in leads):
             continue
         opening = ' '.join(q['phrase'] for q in leads)
@@ -53,8 +52,6 @@ class Plan:
         # suffix spellings, colours, sizes or images of this parent.
         pairs = {frozenset((intent(hit), intent(hit['secondary'])))
                  for _, hit, _, _ in slot_writer.titles(spec)}
-        if not pairs:
-            raise AIError('未出稿，德国男鞋必须有两条独立长尾。' + de_slots.rejection_reason(spec, False))
         return cls(facts, obs, meta, len(rows), len(pairs))
 
     def compose(self, drafts, sku, reserved, highlights, backend):

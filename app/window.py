@@ -324,7 +324,7 @@ class MainWindow(QMainWindow):
         self.keyword_table.setColumnWidth(3,100);self.keyword_table.setColumnWidth(4,215)
         split.addWidget(self.keyword_table);split.setStretchFactor(1,4)
         outer.addWidget(split)
-        tip=QLabel('词库四级树：服装大类 → 商品子类 → 原始Excel文件 → 核心词／属性词／长尾词／其他。批量生成可多选整份 Excel。德国男鞋须有两条独立的四词以上原词，缺一不出稿。')
+        tip=QLabel('词库四级树：服装大类 → 商品子类 → 原始Excel文件 → 核心词／属性词／长尾词／其他。德国男鞋优先精准双长尾，缺词时重组互补双长尾或范本单长尾＋属性。')
         tip.setObjectName('muted');tip.setWordWrap(True);outer.addWidget(tip)
 
     def build_jobs(self):
@@ -1112,7 +1112,7 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as exc:
             self.warn('导入失败', str(exc))
             return
-        self.info('已保存下拉记录', f'本机共有 {total} 条记录。德国男鞋两条长尾均须匹配本批上传词表和下拉记录。')
+        self.info('已保存下拉记录', f'本机共有 {total} 条记录。德国男鞋每条长尾均须匹配本批上传词表和下拉记录。')
 
     def on_move_library(self):
         typ,big,small,lib_id=self.library_tree_selection()
@@ -1504,9 +1504,11 @@ class MainWindow(QMainWindow):
                     '待审核' if pair_contract.is_pair(d.get('assigned')) or version in (WRITER_VERSION,*PYJAMAS_VERSIONS,OUTERWEAR_VERSION) else '旧版草稿·可人工复核')
             data=d.get('assigned') or {}
             if (pair_contract.is_pair(data) and data.get('selected_keyword_category')=='DE男士运动鞋'
-                    and len(data.get('search_queries') or [])!=2):
-                status='旧稿缺双长尾·需重生成'
+                    and len(data.get('search_queries') or [])!=(1 if data.get('composition_tier')=='sample' else 2)):
+                status='长尾依据不全·需重生成'
                 errors=max(1,errors)
+            elif data.get('composition_tier') in ('support','sample') and not errors and not d['approved']:
+                status='互补双长尾·待审' if data['composition_tier']=='support' else '范本单长尾·待审'
             vals=[d['sku'],status,errors,str(d.get('updated_at',''))[:16].replace('T',' ')]
             for j,v in enumerate(vals):
                 self.review_table.setItem(i,j,checkable_sku_item(v,v in self._checked_review_skus) if j==0 else cell(v))
@@ -1605,9 +1607,12 @@ class MainWindow(QMainWindow):
             if d['assigned'].get('selected_keyword_category') == 'DE男士运动鞋':
                 tails=(d['assigned'].get('selected_composition') or {}).get('tails') or []
                 self.title_header_label.setWordWrap(True)
+                tier=d['assigned'].get('composition_tier')
+                expected=1 if tier=='sample' else 2
+                label=d['assigned']['strategy'] if tier else '双长尾'
                 self.title_header_label.setText('德国男鞋 · 65–75字符 · ' + (
-                    '双长尾　' + '  /  '.join(tails) if len(tails)==2 and len(d['assigned'].get('search_queries') or [])==2
-                    else '旧稿缺少两条独立长尾证据，需重新生成'))
+                    label + '　' + '  /  '.join(tails) if len(tails)==len(d['assigned'].get('search_queries') or [])==expected
+                    else '长尾证据不全，需重新生成'))
             self.title_edit.setPlaceholderText('65–75字符短标题；两个互补搜索长尾，优先有来源的真实卖点。')
             low = pair_contract.highlight_min(d['assigned'])
             self.highlight_header_label.setText(f'亮点复核 · {low}–125字符 · 组间英文逗号分隔')
