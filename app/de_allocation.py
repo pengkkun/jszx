@@ -44,8 +44,10 @@ class Plan:
     pair_count: int
 
     @classmethod
-    def prepare(cls, group, rows, obs, meta):
+    def prepare(cls, group, rows, obs, meta, review=None):
         facts = de_slots.prepare(group, rows, obs)
+        if review is not None:
+            review(facts)
         spec = facts['slots']
         # Count actual title options, not the number of tail permutations,
         # suffix spellings, colours, sizes or images of this parent.

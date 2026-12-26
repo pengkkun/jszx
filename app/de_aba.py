@@ -48,7 +48,7 @@ def snapshot(packs):
 
 
 def active(board):
-    if not board or board['category'] != CATEGORY or board['source'] != 'find_related_keywords':
+    if not board or board.get('category') != CATEGORY or board.get('source') != 'find_related_keywords':
         return {}
     if not 0 < (date.today() - date.fromisoformat(board['end'])).days <= 14:
         return {}

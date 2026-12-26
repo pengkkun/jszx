@@ -41,6 +41,8 @@ class GenerateWorker(QThread):
         self.use_xiyou_system=bool(use_xiyou_system)
         self.word_repo=word_repo
         self.de_aba = {}
+        self._de_candidates = []
+        self._de_matches = {}
         self._plan_de_batch = False
         self.mode=mode
         self.backend=backend  # 'deepseek' compatible direct call or 'kimi' hosted agent
@@ -235,7 +237,8 @@ class GenerateWorker(QThread):
                     status = '复用识图缓存' if meta['cache_hit'] else '完成识图'
                     self.log.emit(f"{sku} {status}，同款 {meta['image_count']} 张图，本地组合标题和亮点")
                     if cat == de_shoes.CATEGORY:
-                        plan = Plan.prepare(group, scoped_bank, obs, meta)
+                        plan = Plan.prepare(group, scoped_bank, obs, meta,
+                                            lambda facts: self._review_expansion(sku, facts))
                         if self._plan_de_batch:
                             self.log.emit(f'{sku} 有 {plan.pair_count} 种双长尾需求组合，等待跨款分配')
                             return '待分配', plan
@@ -275,6 +278,18 @@ class GenerateWorker(QThread):
             except Exception as exc:
                 return '失败',f'短标题亮点生成失败：{str(exc)[:300]}'
             return self._save_pair(sku, members, rep)
+
+    def _review_expansion(self, sku, facts):
+        if not self._de_candidates:
+            return
+        from . import de_expansion
+        try:
+            hits = de_expansion.matches(facts, self._de_candidates)
+            with self._allocation_lock:
+                self._de_matches[sku] = hits
+            self.log.emit(f'{sku} 西柚扩展池匹配 {len(hits)} 条，仅供审核，未参与生成')
+        except Exception:
+            self.log.emit(f'{sku} 扩展候选比对失败，继续按上传词表生成')
 
     def _save_de_plan(self, sku, plan):
         from .de_shoes import CATEGORY
@@ -371,6 +386,9 @@ class GenerateWorker(QThread):
                                   f"命中上传四词以上原词 {len(hits)} 条，其中已查下拉 {len(checked)} 条。")
                 else:
                     self.log.emit('德国站 ABA 周榜为空或已过期，可在西柚词库管理中更新。')
+                from . import de_expansion
+                self._de_candidates = [r for r in de_expansion.candidates(
+                    board, de_suggestions.uploaded(rows)) if r['query']]
             except Exception:
                 self.log.emit('德国站 ABA 周榜不可用，本批按原词及商品证据选词。')
         if not self.use_xiyou_system:
@@ -582,6 +600,14 @@ class GenerateWorker(QThread):
                     yield sku, status, detail
         finally:
             self._plan_de_batch = False
+        if self.mode == 'short_pair' and self.selected_categories == ['DE男士运动鞋']:
+            import json
+            from . import de_expansion
+            try:
+                self.store.save_setting(de_expansion.REVIEW, json.dumps(
+                    dict(task=self.task_id, matches=self._de_matches), ensure_ascii=False))
+            except Exception:
+                self.log.emit('未能保存扩展候选比对，不影响正式出稿')
         # Allocation must not depend on network completion order. Each success
         # is audited and saved before its two queries can affect another SKU.
         for sku in sorted(waiting, key=lambda k: (waiting[k].pair_count, k)):

@@ -148,7 +148,7 @@ def inspect_aba(window):
     layout = QVBoxLayout(dialog)
     valid = de_aba.active(board)
     summary = '尚未保存榜单'
-    if board:
+    if board.get('rows'):
         summary = f"{board['start']} 至 {board['end']} · 去重 {len(board['rows'])} 条"
         summary += ' · 优先参与选词' if valid else ' · 已过期，仅供查看'
     layout.addWidget(QLabel(summary + '　周报结束超过 14 天后停止优先排序。'))
@@ -199,6 +199,9 @@ def inspect_aba(window):
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
 
+    expand = buttons.addButton('扩展候选池', QDialogButtonBox.ButtonRole.ActionRole)
+    expand.clicked.connect(lambda: inspect_expansion(dialog, window, repo, uploaded, checks))
+
     def update(history):
         if history and not 1 <= len(checks) <= 100:
             window.warn('原词数量不符', '需要 1–100 条本机下拉记录。')
@@ -221,4 +224,174 @@ def inspect_aba(window):
         for label, history in [('更新周榜（付费）', False), ('更新本机原词历史（付费）', True)]:
             button = buttons.addButton(label, QDialogButtonBox.ButtonRole.ActionRole)
             button.clicked.connect(lambda _, h=history: update(h))
+    dialog.exec()
+
+
+def inspect_expansion(parent, window, repo, uploaded, checks):
+    import json
+    from pathlib import Path
+    from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFileDialog,
+                                   QTableWidget, QTableWidgetItem, QPlainTextEdit, QInputDialog)
+    from . import de_aba, de_expansion as dx, de_slots
+
+    dialog = QDialog(parent)
+    dialog.setWindowTitle('德国男鞋 · 西柚扩展候选池')
+    dialog.resize(1040, 640)
+    layout = QVBoxLayout(dialog)
+    note = QLabel('仅供审核，不参与标题生成。已排除本机男鞋词表收录的原词。'
+                  '搜索建议接口和网页下拉分别记录，历史周报不参与当前榜单排名。')
+    note.setWordWrap(True)
+    layout.addWidget(note)
+    summary = QLabel()
+    layout.addWidget(summary)
+    toolbar = QHBoxLayout()
+    layout.addLayout(toolbar)
+    query = QLineEdit()
+    query.setPlaceholderText('搜索原词、需求或主体 SKU')
+    toolbar.addWidget(query)
+    source = QComboBox()
+    source.addItems(['所有来源', '有效周榜', '补充周报'])
+    toolbar.addWidget(source)
+    matched = QCheckBox('只看商品匹配')
+    toolbar.addWidget(matched)
+    hidden = QCheckBox('显示未识别词')
+    toolbar.addWidget(hidden)
+    table = QTableWidget(0, 8)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    table.setHorizontalHeaderLabels(['德国站原词', '周报截至', 'ABA 排名', '周搜索量', '需求', '网页下拉', '建议接口', '匹配款数'])
+    table.verticalHeader().hide()
+    layout.addWidget(table)
+    detail = QPlainTextEdit()
+    detail.setReadOnly(True)
+    detail.setMaximumHeight(140)
+    layout.addWidget(detail)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    rows, visible = [], []
+    samples = {}
+    review = json.loads(window.store.setting(dx.REVIEW, '{}'))
+    matches = {}
+    for sku, hits in review.get('matches', {}).items():
+        for hit in hits:
+            matches.setdefault((hit['phrase'], hit['end']), {})[sku] = hit['partners']
+
+    def position(item):
+        if not item:
+            return '未查'
+        return f"第 {item['rank']} 条" if item.get('rank') else '未命中'
+
+    def selected(*_):
+        index = table.currentRow()
+        if not 0 <= index < len(visible):
+            detail.clear()
+            return
+        r, products = visible[index]
+        term = r['phrase']
+        lines = [term + '　' + ('西柚周榜 · ' + ' / '.join(r['seeds']) if r['current'] else '西柚补充周报')]
+        for label, data in [('网页下拉', checks.get(term)), ('搜索建议接口', samples.get(term))]:
+            if data:
+                lines.append(f"{label}　{data['observed']}　{data.get('delivery', '未指定配送地')}　"
+                             f"输入「{data['prefix']}」　{position(data)}")
+        if not r['query']:
+            lines.append('未通过完整词义识别。品牌、型号、其他品类和缺少已识别属性的词不会匹配商品。')
+        for sku, partners in products.items():
+            lines.append(sku + '　可对照的上传词　' + (' / '.join(partners) or '无独立搭配'))
+        lines.append('仅比较商品证据、重复词、属性与两条原词的总长度，未通过完整标题和亮点终审。')
+        detail.setPlainText('\n'.join(lines))
+
+    def display(*_):
+        table.setRowCount(0)
+        visible.clear()
+        text = query.text().lower().strip()
+        for r in rows:
+            term, q = r['phrase'], r['query']
+            products = matches.get((term, r['end']), {})
+            if (not q and not hidden.isChecked()) or (matched.isChecked() and not products):
+                continue
+            if source.currentIndex() and r['current'] != (source.currentIndex() == 1):
+                continue
+            needs = ' / '.join(de_slots.NEEDS[k] for k in q['attrs']) if q else '未识别'
+            if text not in ' '.join([term, needs, *products]).lower():
+                continue
+            i = len(visible)
+            visible.append((r, products))
+            table.insertRow(i)
+            values = [term, r['end'], f"{r['rank']:,}", str(r['volume']) if r['volume'] is not None else '未返回',
+                      needs, position(checks.get(term)), position(samples.get(term)), str(len(products))]
+            for j, value in enumerate(values):
+                cell = QTableWidgetItem(value)
+                cell.setToolTip(value)
+                table.setItem(i, j, cell)
+        summary.setText(f"四词以上 {len(rows)} 条　可识别 {sum(bool(r['query']) for r in rows)} 条"
+                        f"　当前显示 {len(visible)} 条　商品比对来自最近一次德国男鞋任务 {review.get('task', '暂无')}")
+        table.resizeColumnsToContents()
+        table.setColumnWidth(0, 285)
+        if visible:
+            table.selectRow(0)
+        selected()
+
+    def reload_rows():
+        rows[:] = dx.candidates(repo.aba_board(de_aba.CATEGORY), uploaded)
+        samples.update(json.loads(window.store.setting(dx.SAMPLES, '{}')))
+        display()
+
+    def import_file(api):
+        path, _ = QFileDialog.getOpenFileName(dialog, '导入搜索建议接口记录' if api else '导入西柚原词周报',
+                                               '', 'JSON (*.json)')
+        if not path:
+            return
+        try:
+            data = json.loads(Path(path).read_text('utf-8-sig'))
+            if api:
+                dx.import_samples(window.store, data)
+            else:
+                repo.import_de_history(data)
+        except Exception:
+            window.warn('导入失败', '请核对文件类型、德国站原词和报表日期。')
+            return
+        reload_rows()
+
+    def check_selected():
+        index = table.currentRow()
+        if not 0 <= index < len(visible):
+            return
+        term = visible[index][0]['phrase']
+        prefix, ok = QInputDialog.getText(
+            dialog, '复查德国站搜索建议',
+            f'原词　{term}\n仅发送以下前缀给 Amazon.de，不指定配送地。结果不计入网页下拉。\n输入前缀',
+            text=term.rsplit(' ', 1)[0] + ' ' + term.split()[-1][0])
+        if not ok:
+            return
+
+        def done(record):
+            dx.import_samples(window.store, [record])
+            samples.update(json.loads(window.store.setting(dx.SAMPLES, '{}')))
+            if dialog.isVisible():
+                display()
+                for i, (r, _) in enumerate(visible):
+                    if r['phrase'] == term:
+                        table.selectRow(i)
+                        break
+            window.info('本次接口复查', f"{term}　{position(record)}\n同日记录优先保留已命中的前缀。")
+        window.launch_background(dx.check_prefix, (term, prefix), done, '复查德国站搜索建议')
+
+    buttons.addButton('复查选中词的建议接口', QDialogButtonBox.ButtonRole.ActionRole).clicked.connect(check_selected)
+    if window.bank_settings.mode != 'client':
+        buttons.addButton('导入西柚原词周报', QDialogButtonBox.ButtonRole.ActionRole).clicked.connect(
+            lambda: import_file(False))
+    buttons.addButton('导入搜索建议接口记录', QDialogButtonBox.ButtonRole.ActionRole).clicked.connect(
+        lambda: import_file(True))
+    query.textChanged.connect(display)
+    source.currentIndexChanged.connect(display)
+    matched.toggled.connect(display)
+    hidden.toggled.connect(display)
+    table.currentCellChanged.connect(selected)
+    try:
+        reload_rows()
+    except Exception:
+        window.warn('候选池不可用', '请检查西柚词库和局域网连接。')
+        return
     dialog.exec()

@@ -85,12 +85,21 @@ class LocalWordRepository(WordRepository):
         return xs.kv_bank_rows(self._store, category)
 
     def aba_board(self, category):
-        from ..de_aba import load
-        return load(self._store, category)
+        from .. import de_aba, de_expansion
+        board = de_aba.load(self._store, category)
+        if category == de_aba.CATEGORY:
+            history = de_expansion.history(self._store)
+            if history:
+                board['history'] = history
+        return board
 
 
 class ManagedWordRepository(LocalWordRepository):
     """Only the host owns MCP access. A client can request a missing predefined package."""
+    def import_de_history(self, response):
+        from ..de_expansion import import_history
+        return import_history(self._store, response)
+
     def refresh_aba(self):
         from ..de_aba import refresh
         return refresh(self._store, self._mcp_url)
