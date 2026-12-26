@@ -44,7 +44,12 @@ Choose outdoor for rugged outdoor shoes, sneaker for athletic trainers, casual f
 for boots, other if not shoes. Low-cut trail footwear can be outdoor: look for deep separated lugs with
 protective side or toe overlays. A patterned sole alone is not enough. Describe the supporting details.
 Report all clearly visible features, including toe, closure, sole, heel and
-side details. Laces with no bow still count as laces, not slip. Never infer fibres, gender, colour, safety,
+side details. Check the instep in each shoe photo. In evidence, identify the photo number and describe
+the actual cords crossing the instep or the continuous upper from toe to collar. Use laces only for
+separate cords spanning the instep between two rows of anchors. Elastic cords count even without a bow.
+Mesh holes, patterned knit, piping and the raised edge of a one-piece upper do not show laces, eyelets
+or a separate tongue. A continuous upper with no fastener and a pull-on opening indicates slip.
+Omit both closure labels when the instep is unclear. Never infer fibres, gender, colour, safety,
 sport suitability, waterproofing, breathability, slip resistance or comfort. Low confidence for unclear images.
 Only mark absent when contradicted. Omit anything out of view. Do not mark mesh absent merely because
 fine textile texture is hard to resolve. Never label a laced shoe as slip-on."""

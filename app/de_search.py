@@ -23,6 +23,7 @@ PREFIX = {'mesh': 'Mesh', 'low': 'Low-Top', 'high': 'High-Top', 'chunky': 'Chunk
           'zip': 'Mit Reißverschluss', 'tread': 'Mit Profilsohle', 'textile': 'Textiloptik'}
 WORDS = sorted(NOUNS | MODIFIERS.keys() | {'herren'}, key=len, reverse=True)
 CATALOG_MODIFIERS = {**MODIFIERS, 'leichte': 'light', 'atmungsaktiv': 'breathable',
+                     'frühling': 'spring', 'herbst': 'autumn', 'winter': 'winter',
                      'luftig': 'breathable', 'luftige': 'breathable'}
 CATALOG_NOUNS = {**{n: ALIASES[n] for n in NOUNS}, 'trekking schuhe': 'Trekkingschuhe',
                  'trekkingschuhe': 'Trekkingschuhe'}

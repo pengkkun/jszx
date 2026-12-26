@@ -199,6 +199,8 @@ def inspect_aba(window):
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
 
+    seasons = buttons.addButton('原词季节榜', QDialogButtonBox.ButtonRole.ActionRole)
+    seasons.clicked.connect(lambda: inspect_seasons(dialog, window.store, uploaded, checks))
     expand = buttons.addButton('扩展候选池', QDialogButtonBox.ButtonRole.ActionRole)
     expand.clicked.connect(lambda: inspect_expansion(dialog, window, repo, uploaded, checks))
 
@@ -224,6 +226,59 @@ def inspect_aba(window):
         for label, history in [('更新周榜（付费）', False), ('更新本机原词历史（付费）', True)]:
             button = buttons.addButton(label, QDialogButtonBox.ButtonRole.ActionRole)
             button.clicked.connect(lambda _, h=history: update(h))
+    dialog.exec()
+
+
+def inspect_seasons(parent, store, uploaded, checks):
+    from PySide6.QtWidgets import QTableWidget, QTableWidgetItem, QAbstractItemView
+    from . import de_season, de_traffic
+    records = de_traffic.load(store)
+    terms = sorted(checks.keys() & uploaded.keys())
+    dialog = QDialog(parent)
+    dialog.setWindowTitle('德国男鞋 · 原词季节榜')
+    dialog.resize(1100, 590)
+    layout = QVBoxLayout(dialog)
+    periods = QComboBox()
+    for period in de_season.PERIODS:
+        periods.addItem(de_season.label(period))
+    layout.addWidget(periods)
+    summary = QLabel()
+    layout.addWidget(summary)
+    layout.addWidget(QLabel('只看本机上传且已查验下拉的原词。排名越小越靠前，中位数只统计有记录的周。悬停原词查看出处。'))
+    headers = ['德国站原词', '同季上榜周数', 'ABA 排名中位数', '有搜索量周数', '周搜索量中位数',
+               '末周排名', '末周搜索量', '周报截止日', '季节排序']
+    table = QTableWidget(len(terms), len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.verticalHeader().hide()
+    layout.addWidget(table)
+
+    def display(index):
+        period = de_season.PERIODS[index]
+        rows = [(term, de_season.summarize(records.get(term), period)) for term in terms]
+        rows.sort(key=lambda r: de_season.strength(r[1]), reverse=True)
+        eligible = sum(bool(de_season.strength(s)) for _, s in rows)
+        summary.setText(f'共 {len(terms)} 条，{eligible} 条参与季节排序。需要完整 52 周明细、同季至少两周上榜且周报在 28 天内。')
+        number = de_season.number
+        for i, (term, s) in enumerate(rows):
+            record = records.get(term, {})
+            status = ('缺明细' if not s else '已过期' if s['expired'] else
+                      '不足两周' if s['ranked'] < 2 else '参与')
+            stats = ([f"{s['ranked']} / {s['weeks']}", number(s['median_rank']),
+                      f"{s['observed']} / {s['weeks']}", number(s['median_volume'])] if s else ['—'] * 4)
+            values = [term, *stats, number(record.get('rank')), number(record.get('volume')),
+                      record.get('end', '—'), status]
+            for j, value in enumerate(values):
+                cell = QTableWidgetItem(value)
+                cell.setToolTip(' / '.join(uploaded[term]) if j == 0 else de_season.describe(s))
+                table.setItem(i, j, cell)
+        table.resizeColumnsToContents()
+
+    periods.currentIndexChanged.connect(display)
+    display(periods.currentIndex())
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
     dialog.exec()
 
 

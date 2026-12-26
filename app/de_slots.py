@@ -1,7 +1,7 @@
 """Two independently verified German queries, optional details and highlight groups."""
 import re
 from itertools import combinations, product
-from . import de_search, de_shoes, de_suggestions, slot_writer
+from . import de_search, de_shoes, de_suggestions, de_season, slot_writer
 from .keywords import normalized
 from .llm import AIError
 from .pair_contract import precise_tail
@@ -34,6 +34,8 @@ WORDS = {
     'stitching': ('', '', 'Sichtbaren Nähten'),
     'light': ('Leicht', 'Leichte', ''),
     'summer': ('Sommer', 'Sommerliche', ''),
+    'spring': ('Frühling', '', ''),
+    'winter': ('Winter', '', ''),
     'casual': ('Freizeit', '', ''),
     'hiking': ('Wandern', '', ''),
     'breathable': ('Atmungsaktiv', 'Atmungsaktive', ''),
@@ -45,9 +47,9 @@ WORDS = {
 # Product name evidence must come from the current supplier name. The old
 # German title is only a tie-breaker among independently attested queries.
 NAMED = {
-    'summer': '夏季|夏日|春夏|夏款', 'light': '轻便|轻盈|轻量',
+    'light': '轻便|轻盈|轻量',
     'casual': '休闲', 'hiking': '徒步|登山', 'mesh': '网面|网布|网眼',
-    'breathable': '透气', 'canvas': '帆布', 'autumn': '秋季|秋款',
+    'breathable': '透气', 'canvas': '帆布',
 }
 
 # Only features useful for choosing a shoe belong in the title. Decorative
@@ -64,6 +66,7 @@ TITLE_FORMS = {
     'perforations': ('Lochmuster',), 'elastic_inserts': ('Elastische Einsätze',),
     'padded': ('Gepolsterter Schaftrand',),
     'summer': ('Sommer',), 'autumn': ('Herbst',),
+    'spring': ('Frühling',), 'winter': ('Winter',),
     'hiking': ('Wandern',), 'casual': ('Freizeit',),
 }
 
@@ -163,7 +166,7 @@ def rejection_reason(spec, had_pair_title):
     return '双长尾未能同时通过亮点长度、证据和跨款去重检查'
 
 
-ENDINGS = {'summer', 'autumn', 'hiking', 'casual'}
+ENDINGS = set(de_season.MONTHS) | {'hiking', 'casual'}
 
 
 def sample_layout(reference, features):
@@ -206,6 +209,7 @@ NEEDS = {
     'low': '低帮', 'high': '高帮', 'slip': '免系带', 'laces': '系带',
     'elastic_laces': '松紧系带', 'zip': '拉链', 'light': '轻便',
     'summer': '夏季', 'autumn': '秋季', 'hiking': '徒步', 'canvas': '帆布',
+    'spring': '春季', 'winter': '冬季',
     'flat': '平底', 'chunky': '厚底', 'tread': '鞋底纹路',
     'elastic_inserts': '弹性拼接',
 }
@@ -238,13 +242,19 @@ def search_rank(spec, first, second, repeats):
     selling = set(a['selling']) | set(b['selling'])
     # Unobserved weeks earn no demand bonus. A form such as Low Top can
     # nevertheless win on measured exact-query demand and visible shoe shape.
-    return (priority(first, second), int(a['demand']) + int(b['demand']),
+    seasonal = de_season.priority(first, second)
+    board = priority(first, second)
+    # Keep the existing board order when there is no reliable in-season data.
+    # Otherwise protect ranked coverage and the product-specific opening,
+    # then compare seasonal ranks before current rank and year-round volume.
+    current = (board[0], board[2]) if seasonal else board
+    return (len(seasonal), current, int(a['demand']) + int(b['demand']),
             int(a['strong']) + int(b['strong']), len(needs),
             *first['relevance'][:3],
             -sum(q.get('prior_intent', 0) for q in (first, second)),
             -sum(q.get('prior_exact', 0) for q in (first, second)),
             -repeats, int(a['strong']),
-            int(second['head_first']), len(selling), pair_priority(first, second),
+            seasonal, board, int(second['head_first']), len(selling), pair_priority(first, second),
             *first['relevance'][3:], *second['relevance'])
 
 
@@ -268,7 +278,7 @@ def _complete(spec, hit, start, prefix):
                 continue
             if 'low' in keys or ('laces' in keys and 'elastic_laces' in spec['title_forms']):
                 continue
-            if 'summer' in keys and ('hiking' in keys or 'casual' in keys):
+            if not de_season.MONTHS.keys().isdisjoint(keys) and ('hiking' in keys or 'casual' in keys):
                 continue
             for parts in product(*(spec['title_forms'][k] for k in keys)):
                 title = ' '.join([prefix, *parts])
@@ -327,7 +337,7 @@ def title_forms(spec, hit, start):
 
 def named_features(name, obs):
     blocked = set(obs.get('absent', ()))
-    found = {}
+    found = de_season.evidence(name, blocked)
     for key, pattern in NAMED.items():
         if key in blocked or (key == 'hiking' and obs['category'] != 'outdoor'):
             continue
@@ -339,6 +349,10 @@ def named_features(name, obs):
 
 
 def prepare(product, rows, obs):
+    if 'slip' in obs['visible']:
+        # The model can tag a continuous vamp as a separate tongue. Exclude
+        # lace-specific details before ranking, including on cached observations.
+        obs = dict(obs, visible=[k for k in obs['visible'] if k not in ('tongue', 'eyelets')])
     facts = de_shoes.facts_for(product, rows, obs)
     name = product.get('name') or ''
     conflict = obs['category'] != 'outdoor' and bool(re.search(r'登山鞋|徒步鞋|wanderschuh', name, re.I))
@@ -352,7 +366,17 @@ def prepare(product, rows, obs):
     # These are explicit words in the supplier's product name, never inferred
     # from appearance or harvested from a previous German title.
     named = named_features(name, obs)
-    if 'slip' in features and re.search('系带|鞋带', name) and not re.search('无鞋带|免系带', name):
+    seasons = de_season.period(named)
+    facts['season_window'] = dict(label=de_season.label(seasons),
+                                  evidence=list(dict.fromkeys(named[k] for k in seasons)))
+    ref = product.get('search_reference') or ''
+    # A contradictory reference can flag a photo for review, never supply a feature.
+    no_laces = re.search('无鞋带|免系带|无系带', name)
+    explicit_laces = re.search('系带|鞋带', name) and not no_laces
+    if 'laces' in features and (no_laces or (not explicit_laces and re.search(
+            r'\b(slip[ -]?on|ohne schnürsenkel|schnürsenkellos)\b', ref, re.I))):
+        raise AIError('需复核：识图为系带鞋，品名或同款自建标题提示免系带，请检查鞋面图片')
+    if 'slip' in features and explicit_laces:
         raise AIError('需复核：品名提及鞋带，图片识别为无系带，未使用冲突的穿脱方式')
     if 'laces' in features and '松紧系带' in name and '非松紧系带' not in name:
         named['elastic_laces'] = '松紧系带'
@@ -371,11 +395,10 @@ def prepare(product, rows, obs):
         features.setdefault(k, WORDS[k][0])
     facts['named_evidence'] = named
     grades = facts['head_grades']
-    ref = product.get('search_reference', '')
     # Permit the generic noun only inside a complete query backed by these facts.
     shoe_sets = []
-    if {'summer', 'light'} <= named.keys():
-        shoe_sets.append({'summer', 'light'})
+    if 'light' in named:
+        shoe_sets.extend({season, 'light'} for season in seasons)
     if {'breathable', 'light'} <= named.keys() and 'mesh' in features:
         shoe_sets.append({'breathable', 'light'})
     if 'slip' in features and not {'laces', 'elastic_laces', 'zip'} & features.keys():
@@ -393,14 +416,14 @@ def prepare(product, rows, obs):
     weights.update({k: max(weights.get(k, 0), v) for k, v in {
         'canvas': 101, 'mesh': 95, 'breathable': 87, 'light': 81,
         'summer': 74, 'casual': 56, 'hiking': 90, 'autumn': 68, 'elastic_laces': 93, 'chunky': 96,
-        'flat': 80,
+        'flat': 80, 'spring': 68, 'winter': 68,
     }.items() if k in named})
     if 'low' in weights:
         weights['low'] = 32
     if 'tread' in weights and obs['category'] != 'outdoor':
         weights['tread'] = min(weights['tread'], 60)
     families = {**de_shoes.FAMILY, 'canvas': 'mesh', 'casual': 'occasion', 'hiking': 'occasion',
-                'elastic_laces': 'laces', 'autumn': 'summer'}
+                'elastic_laces': 'laces', 'autumn': 'summer', 'spring': 'summer', 'winter': 'summer'}
     selling, seen = [], set()
     for k in sorted(weights, key=lambda key: -weights[key]):
         score = weights[k]
@@ -443,7 +466,11 @@ def prepare(product, rows, obs):
                 q['aba_board'] = board
             traffic = product.get('de_traffic', {}).get(term)
             if traffic and traffic['country'] == 'DE' and traffic['phrase'] == term:
-                q['traffic'] = traffic
+                # Store only the relevant summary in the draft. The 52 weekly
+                # samples stay in the local evidence store, once per query.
+                q['traffic'] = {k: v for k, v in traffic.items() if k != 'weekly'}
+                if seasons:
+                    q['season'] = de_season.summarize(traffic, seasons)
             fit = sum(3 - i for i, k in enumerate(selling) if k in q['attrs'])
             q['relevance'] = (int(q['head_first']), int(q['head_audience']),
                               int(h != 'Schuhe'), int(q['reference']), fit, int(grades[h]['grade'] == 'S'),

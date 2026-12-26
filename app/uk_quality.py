@@ -315,7 +315,12 @@ def review_lines(assigned):
         if query.get('reference'):
             lines.append('与本款自建标题开头一致')
         if query.get('suggestion'):
-            from . import de_aba, de_traffic
+            from . import de_aba, de_season, de_traffic
+            window = (assigned.get('fact_evidence') or {}).get('season_window', {})
+            if window.get('evidence'):
+                lines.append(f"商品适用季节　{window['label']} · 供货品名「{' / '.join(window['evidence'])}」")
+            elif window:
+                lines.append('品名未限定适用季节，未按季节排序')
             count = (assigned.get('selected_composition') or {}).get('intent_pair_count')
             if count is not None:
                 lines.append(f'标题可用的双长尾需求组合　{count} 种，已合并同义词序和属性后缀')
@@ -332,6 +337,8 @@ def review_lines(assigned):
                 lines.append(f"长尾 {i} · Amazon.de 下拉查验 {check['observed']} · 配送地 {check['delivery']} · "
                              f"输入「{check['prefix']}」第 {check['rank']} 条「{check['phrase']}」")
                 lines.append(f"长尾 {i} · 西柚 " + de_aba.describe(lead.get('aba_board')))
+                if window.get('evidence'):
+                    lines.append('同季周报 · ' + de_season.describe(lead.get('season')))
                 if lead.get('traffic'):
                     lines.append('原词周报 · ' + de_traffic.describe(lead['traffic']))
             lines.append('下拉位置仅对应此次输入，不代表搜索量。标题按关键词组合，语序评分仅用于亮点。')
@@ -353,6 +360,8 @@ def review_lines(assigned):
                                  f" · {check['delivery']} · {check['observed']} · {other['uploaded_sources'][0]}")
                     if other.get('aba_board'):
                         lines.append('西柚 ' + de_aba.describe(other['aba_board']))
+                    if window.get('evidence'):
+                        lines.append('同季周报 · ' + de_season.describe(other.get('season')))
                     if other.get('prior_intent'):
                         lines.append(f"该鞋类和需求已用于其他 {other['prior_intent']} 款")
             pending = assigned['fact_evidence'].get('pending_suggestions', [])

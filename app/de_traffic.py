@@ -49,7 +49,7 @@ def summarize(response, terms):
                             positive_weeks=sum(v > 0 for v in volumes),
                             median_volume=median(volumes) if volumes else None,
                             median_rank=median(ranks) if ranks else None,
-                            last=list(last) if last else None)
+                            last=list(last) if last else None, weekly=weeks)
     if set(result) != expected:
         raise ValueError('西柚未返回全部请求原词，未覆盖上次记录')
     return result
@@ -62,7 +62,7 @@ def save(store, result):
 def load(store):
     values = json.loads(store.setting(SETTING, '{}'))
     for record in values.values():
-        record['expired'] = (date.today() - date.fromisoformat(record['end'])).days > 28
+        record['expired'] = not 0 < (date.today() - date.fromisoformat(record['end'])).days <= 28
     return values
 
 
@@ -80,6 +80,8 @@ def refresh(store, url, terms):
             end_week=end.isoformat(), user_task='刷新德国男鞋长尾的西柚周搜索量和 ABA 排名',
             intent_summary='核实已查验的德国站原词，按近 52 个完整周的需求证据比较双长尾组合'))
         result = summarize(response, terms)
+        if any(r['weeks'] != 52 or r['end'] != end.isoformat() for r in result.values()):
+            raise ValueError('周报日期或周数不完整')
     except Exception:
         raise ValueError('未取得完整西柚周报，请检查连接、额度和可用日期。上次记录未变。') from None
     save(store, result)
