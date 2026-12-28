@@ -33,7 +33,7 @@ def probes(profiles):
         for h in f['core_heads']:
             if h not in de_discovery.HEADS:
                 continue
-            if f['category'] == 'outdoor' and h not in ('Schuhe','Wanderschuhe','Outdoorschuhe','Trekkingschuhe'):
+            if f['category'] == 'outdoor' and h not in ('Schuhe', 'Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe', *de_search.SEASON_HEADS):
                 continue
             for key in f['selling_points']:
                 for fragment in PREFIXES.get(key, ()):

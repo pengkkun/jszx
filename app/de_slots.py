@@ -486,6 +486,12 @@ def prepare(product, rows, obs):
     name = product.get('name') or ''
     ref = product.get('search_reference') or ''
     no_laces = re.search('无鞋带|免系带|无系带|一脚蹬|一脚登', name)
+    bands = bool(obs.get('fixed_bands', {}).get('accepted') and de_shoes.check_bands(product, obs))
+    if bands:
+        # Fixed bands support a pull-on opening, never a claim that the upper
+        # has no cords. Preserve the first model's raw evidence in vision_tags.
+        keep = set(obs['visible']) - {'laces', 'tongue', 'eyelets', 'elastic_inserts'}
+        obs = dict(obs, visible=sorted(keep | {'slip'}))
     explicit_laces = re.search('系带|鞋带', name) and not no_laces
     # Conflicting evidence rules out both closure claims, including implied
     # shoe nouns. Filter before ranking so another supported fact can take over.
@@ -500,6 +506,8 @@ def prepare(product, rows, obs):
         # lace-specific details before ranking, including on cached observations.
         obs = dict(obs, visible=[k for k in obs['visible'] if k not in ('tongue', 'eyelets')])
     facts = de_shoes.facts_for(product, rows, obs, min_heads=2)
+    if bands:
+        facts['review_notes'].insert(0, '品名明确一脚蹬，穿脱复核确认固定横带。只使用套脚描述，不承诺无鞋带。')
     if closure_conflict:
         facts['closure_warning'] = '鞋带识别与品名或同款范本冲突，已排除系带与免系带相关词，请核图。'
         facts['review_notes'].insert(0, facts['closure_warning'])
@@ -572,6 +580,13 @@ def prepare(product, rows, obs):
             and 'hiking' in named and 'tread' in features):
         grades['Trekkingschuhe'].update(grade='A', reason='徒步或登山品名、户外鞋型及纹路底同时确认')
         facts['core_heads'].append('Trekkingschuhe')
+    # Compound seasonal nouns are usable only inside an authorized long tail.
+    # Never add an invented standalone word to the user's highlight bank.
+    if not conflict:
+        for head, season in de_search.SEASON_HEADS.items():
+            if season in seasons and head not in facts['core_heads']:
+                grades[head] = dict(grade='B', reason='仅限季节有品名依据的核验原词', phrase=head)
+                facts['core_heads'].append(head)
     hits = de_search.anchors(rows, facts, ref, slots=True)
     weights = {k: v['score'] for k, v in facts['attribute_grades'].items()}
     weights.update({k: max(weights.get(k, 0), v) for k, v in {
@@ -583,6 +598,10 @@ def prepare(product, rows, obs):
     uploaded = de_suggestions.uploaded(rows)
     for q in hits:
         h = q['head']
+        if bands and re.search(r'\bohne\b|schnürsenkellos', q['phrase'], re.I):
+            continue
+        if h in de_search.SEASON_HEADS and (not precise_tail(q['phrase']) or len(q['attrs']) < 2):
+            continue
         # "Gepolstert" must refer to confirmed collar padding and an explicit
         # casual style. A padded collar does not imply a cushioned sole.
         if 'padded' in q['attrs'] and not {'casual', 'padded'} <= set(q['attrs']):
@@ -593,7 +612,7 @@ def prepare(product, rows, obs):
             if h == 'Halbschuhe':
                 continue
             if obs['category'] == 'outdoor' and h not in ('Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe'):
-                if h != 'Schuhe':
+                if h != 'Schuhe' and h not in de_search.SEASON_HEADS:
                     continue
                 q['secondary_only'] = True
             if {'luftig', 'luftige'} & set(normalized(q['phrase']).split()) and 'mesh' not in features:
@@ -675,6 +694,9 @@ def prepare(product, rows, obs):
     facts['pending_suggestions'] = pending
     facts['search_anchors'] = queries
     sample_forms, layout = sample_layout(ref or '', features)
+    if bands:
+        sample_forms['slip'] = ('Zum Reinschlüpfen',)
+        layout['preferred'].pop('slip', None)
     # Only specific, supported product details may complete a new title.
     # Older drafts keep their own stored forms for edit/export checks.
     forms = {k: v for k, v in sample_forms.items() if k in NEEDS and
@@ -692,7 +714,11 @@ def prepare(product, rows, obs):
                  else 'mit ' + v[2].replace(' An Der ', ' an der ')
                  for k, v in WORDS.items() if k in features and v[2]},
         queries=queries, keywords=keywords, weights=weights, required=required,
-        title_only=['Schuhe', 'Trekkingschuhe'], check_shared_words=True, selling_points=selling)
+        title_only=['Schuhe', 'Trekkingschuhe', *de_search.SEASON_HEADS], check_shared_words=True, selling_points=selling)
+    if bands:
+        facts['features']['slip'] = 'Schlupfeinstieg'
+        facts['slots']['details']['slip'] = 'Zum Reinschlüpfen'
+        facts['slots']['modifiers'].pop('slip', None)
     for query in queries:
         query['profile'] = query_profile(facts['slots'], query)
     return facts

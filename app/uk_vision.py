@@ -110,6 +110,7 @@ def observe(cfg, product, members, store):
         return obs, cached
 
     review = {}
+    bands = {}
     with collect() as usage:
         obs, cached = classify(photos, used, system, label)
         reason = de_shoes.review_reason(product, obs) if shoes else ''
@@ -137,7 +138,32 @@ def observe(cfg, product, members, store):
                     if result:
                         obs = result
                         review['accepted'] = True
+        elif shoes and len(photos) >= 2 and de_shoes.check_bands(product, obs):
+            # Check the same views without exposing the name or old title. Only
+            # the fastener assessment can change, never the shoe classification.
+            stage_name = '德国男鞋穿脱复核'
+            identity = [de_shoes.BANDS_PROMPT, product['sku'], model, urlsplit(cfg.base_url).hostname,
+                        selection['representative_sku'], used,
+                        [sha256(p['image_url']['url'].encode()).hexdigest() for p in photos]]
+            key = 'de-bands-' + sha256(json.dumps(identity, default=str).encode()).hexdigest()
+            bands = store.cached_stage(key)
+            if not bands:
+                cached = False
+                try:
+                    with stage(stage_name):
+                        raw = engine.chat(cfg, [dict(role='system', content=de_shoes.BANDS_PROMPT),
+                                               dict(role='user', content=photos)], model=model,
+                                          max_tokens=420, json_mode=True, max_attempts=1)
+                    bands = de_shoes.bands_observation(extract_json(raw), len(photos))
+                    store.cache_stage(key, stage_name, bands)
+                except AIBalanceError:
+                    raise
+                except (AIError, ValueError):
+                    bands = dict(accepted=False, evidence='穿脱复核无有效响应')
+            if bands['accepted']:
+                obs = dict(obs, fixed_bands=bands)
     return obs, dict(image_count=len(photos), failed_image_count=len(failed),
                      image_sku=selection['representative_sku'], vision_model=model,
                      cache_hit=cached, usage=summarize(usage),
+                     **({'bands_review': bands} if bands else {}),
                      **({'shoe_review': review} if review else {}))

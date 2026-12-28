@@ -23,7 +23,7 @@ PREFIX = {'mesh': 'Mesh', 'low': 'Low-Top', 'high': 'High-Top', 'chunky': 'Chunk
           'zip': 'Mit Reißverschluss', 'tread': 'Mit Profilsohle', 'textile': 'Textiloptik'}
 WORDS = sorted(NOUNS | MODIFIERS.keys() | {'herren'}, key=len, reverse=True)
 CATALOG_MODIFIERS = {**MODIFIERS, 'leichte': 'light', 'atmungsaktiv': 'breathable',
-                     'hoch': 'high', 'gefüttert': 'lined', 'warm': 'warm', 'slip in': 'slip', 'slipper': 'slip',
+                     'hoch': 'high', 'gefütterte': 'lined', 'gefüttert': 'lined', 'warm': 'warm', 'slip in': 'slip', 'slipper': 'slip',
                      'frühling': 'spring', 'herbst': 'autumn', 'winter': 'winter',
                      'luftig': 'breathable', 'luftige': 'breathable', 'atmungsaktive': 'breathable',
                      'zum schnüren': 'laces', 'mit schnürsenkeln': 'laces',
@@ -35,7 +35,8 @@ CATALOG_MODIFIERS = {**MODIFIERS, 'leichte': 'light', 'atmungsaktiv': 'breathabl
                      'hoher schaft': 'high', 'mit hohem schaft': 'high',
                      'lifestyle': 'casual', 'gepolstert': 'padded', 'canvas': 'canvas',
                      'zum wandern': 'hiking', 'für winter': 'winter', 'zum laufen': 'running'}
-CATALOG_NOUNS = {**{n: ALIASES[n] for n in NOUNS}, 'trekking schuhe': 'Trekkingschuhe',
+SEASON_HEADS = {'Sommerschuhe': 'summer', 'Winterschuhe': 'winter'}
+CATALOG_NOUNS = {**{h.lower(): h for h in SEASON_HEADS}, **{n: ALIASES[n] for n in NOUNS}, 'trekking schuhe': 'Trekkingschuhe',
                  'lauf schuhe': 'Laufschuhe', 'laufschuhe': 'Laufschuhe',
                  'trekkingschuhe': 'Trekkingschuhe'}
 CATALOG_WORDS = sorted(CATALOG_NOUNS.keys() | CATALOG_MODIFIERS.keys() | {'herren'}, key=len, reverse=True)
@@ -59,6 +60,8 @@ def parse_query(phrase, *, slots=False):
             if head:
                 return None
             head = CATALOG_NOUNS[term]
+            if head in SEASON_HEADS:
+                attrs.append(SEASON_HEADS[head])
         else:
             attrs.append(modifiers[term])
     if not head or audience != 1 or len(shoes._keys(head, attrs)) != len(attrs) + int(head in shoes.IMPLIED):

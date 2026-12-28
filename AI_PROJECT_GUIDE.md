@@ -1,3 +1,5 @@
+> 0.10.81 德国站两条长尾均由 de_search.parse_query 解析，仍须包含 Herren，不接英文整条长尾。SEASON_HEADS 内的季节计入属性，新增鞋类只用于完整原词。de_dropdown.inspect 在短前缀未命中时才查较长前缀。uk_vision.observe 在一脚蹬与系带冲突且满足 de_shoes.check_bands 时独立复核固定横带，传原图不传品名，不与换图复核叠加。de_slots.prepare 排除争议表述，保留套脚入口。补词开关、原始词表、网页下拉和整套导出限制不变。
+
 > 0.10.80 德国男鞋用 de_shoes.review_reason 判断是否换图。uk_vision.observe 仅在同一变体还有至少两张不同的新图时复核一次，复核单独缓存。de_shoes.reviewed 在不能确认具体品类时使用 neutral，de_slots.keyword_titles 限制为命中卖点的 Schuhe 单长尾。首组疑似靴款时 de_allocation.Plan.compose 最多生成参考稿。reference_query 仅供查看原词出处，不能计入 search_queries 或绕过 pair_contract.errors。西柚补词开关与上传词表核验保持一致。
 
 > 0.10.79 德国男鞋在 de_slots.prepare 内先验证原词，再对品名和有效周榜同时命中的属性加一次 4 分。lift 需品名明示且有厚底证据，和 chunky 共用排重组。de_allocation.Plan.allocation_order 先分精准、互补，再分单词组，优先每档组合少的款式。record_usage 按两个需求的无序集合统计。de_slots.search_rank 返回优先条件与细节排序，de_choice.shortlist 按优先条件限制 AI 的可选范围。selected_composition.allocation_review 附带同档标题原词集合及低频替代核对结果，不改变批准和导出标准。

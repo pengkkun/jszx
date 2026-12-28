@@ -22,7 +22,7 @@ FRAGMENTS = {
     'hiking': ('wandern', 'trekking'), 'high': ('hoch', 'hoher schaft', 'high top'),
     'low': ('low top',), 'casual': ('lifestyle', 'freizeit'),
 }
-HEADS = {'Schuhe': 'schuhe', 'Sneaker': 'sneaker', 'Wanderschuhe': 'wanderschuhe',
+HEADS = {**{h: h.lower() for h in de_search.SEASON_HEADS}, 'Schuhe': 'schuhe', 'Sneaker': 'sneaker', 'Wanderschuhe': 'wanderschuhe',
          'Outdoorschuhe': 'outdoor schuhe', 'Trekkingschuhe': 'trekking schuhe',
          'Laufschuhe': 'laufschuhe', 'Sportschuhe': 'sportschuhe',
          'Turnschuhe': 'turnschuhe', 'Freizeitschuhe': 'freizeitschuhe',
@@ -44,7 +44,7 @@ def requests(profiles):
         for head in facts['core_heads']:
             if head not in HEADS:
                 continue
-            if facts['category'] == 'outdoor' and head not in ('Schuhe', 'Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe'):
+            if facts['category'] == 'outdoor' and head not in ('Schuhe', 'Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe', *de_search.SEASON_HEADS):
                 continue
             weight = 1 + len(points - matched)
             demand[head] += weight
@@ -55,7 +55,11 @@ def requests(profiles):
     # Reserve space for actual outdoor styles alongside more frequent sneakers.
     order = sorted(needs, key=lambda h: (h != 'Schuhe', h not in ('Sneaker','Outdoorschuhe','Wanderschuhe'),
                                          -demand[h], h))
-    for head in order[:MAX_SEEDS]:
+    # Keep four core searches and reserve the remaining slots for compound
+    # nouns backed by a supplier season. The six-page batch cap is unchanged.
+    seasonal = [h for h in order if h in de_search.SEASON_HEADS]
+    core = [h for h in order if h not in seasonal]
+    for head in core[:MAX_SEEDS - len(seasonal)] + seasonal:
         yield HEADS[head] + ' herren', sorted(w for w, _ in needs[head].most_common(30))
 
 
@@ -120,7 +124,7 @@ def fit(term, profiles):
     for facts in profiles:
         if head not in facts['core_heads'] or not set(attrs) <= facts['features'].keys():
             continue
-        if facts['category'] == 'outdoor' and head not in ('Schuhe','Wanderschuhe','Outdoorschuhe','Trekkingschuhe'):
+        if facts['category'] == 'outdoor' and head not in ('Schuhe', 'Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe', *de_search.SEASON_HEADS):
             continue
         points = set(facts['selling_points']).intersection(attrs)
         covered = {k for q in facts['search_anchors'] for k in q['attrs']}

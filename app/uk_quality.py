@@ -290,6 +290,15 @@ def explanation(review):
 
 
 def review_lines(assigned):
+    lines = _review_lines(assigned)
+    if check := assigned.get('bands_review'):
+        views = '、'.join(str(v) for v in check.get('views', ()))
+        status = f'第 {views} 张确认固定横带，仅保留套脚说法' if check.get('accepted') else '未确认固定横带，保留穿脱冲突限制'
+        lines.append('穿脱复核　' + status)
+    return lines
+
+
+def _review_lines(assigned):
     if assigned.get('reference_only'):
         facts = assigned.get('fact_evidence') or {}
         choice = facts.get('ai_choice') or {}

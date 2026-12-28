@@ -41,9 +41,12 @@ def inspect(terms, cancelled=None):
     prefixes = {}
     for term in terms:
         start, last = term.rsplit(' ', 1)
-        prefix = start + ' ' + last[:1]
-        if term != prefix:
-            prefixes.setdefault(prefix, set()).add(term)
+        # A crowded short prefix can hide an exact match below the visible
+        # suggestions. Never type the entire word, even on the second pass.
+        for length in (1, len(last) - 1):
+            if 0 < length < len(last):
+                prefix = start + ' ' + last[:length]
+                prefixes.setdefault(prefix, set()).add(term)
     return search(prefixes, cancelled)
 
 
@@ -73,6 +76,8 @@ def search(prefixes, cancelled=None):
                 for prefix, wanted in prefixes.items():
                     if cancelled and cancelled.is_set():
                         break
+                    if wanted is not None and not wanted.difference(matched):
+                        continue
                     box.fill('', timeout=7000)
                     page.wait_for_timeout(300)
                     box.fill(prefix[:-1], timeout=7000)
