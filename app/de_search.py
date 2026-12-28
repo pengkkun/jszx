@@ -23,7 +23,7 @@ PREFIX = {'mesh': 'Mesh', 'low': 'Low-Top', 'high': 'High-Top', 'chunky': 'Chunk
           'zip': 'Mit Reißverschluss', 'tread': 'Mit Profilsohle', 'textile': 'Textiloptik'}
 WORDS = sorted(NOUNS | MODIFIERS.keys() | {'herren'}, key=len, reverse=True)
 CATALOG_MODIFIERS = {**MODIFIERS, 'leichte': 'light', 'atmungsaktiv': 'breathable',
-                     'hoch': 'high', 'gefüttert': 'lined', 'slip in': 'slip', 'slipper': 'slip',
+                     'hoch': 'high', 'gefüttert': 'lined', 'warm': 'warm', 'slip in': 'slip', 'slipper': 'slip',
                      'frühling': 'spring', 'herbst': 'autumn', 'winter': 'winter',
                      'luftig': 'breathable', 'luftige': 'breathable', 'atmungsaktive': 'breathable',
                      'zum schnüren': 'laces', 'mit schnürsenkeln': 'laces',

@@ -88,6 +88,14 @@ class Plan:
     @classmethod
     def prepare(cls, group, rows, obs, meta, review=None):
         facts = de_slots.prepare(group, rows, obs)
+        check = meta.get('shoe_review')
+        if check:
+            second = check.get('second', {})
+            label = {'outdoor': '户外鞋', 'sneaker': '运动鞋', 'casual': '休闲鞋', 'boot': '靴款',
+                     'neutral': '仅共同结构', 'other': '其他'}
+            decision = label[obs['category']] if check['accepted'] else '未采纳，保留原判断'
+            facts['review_notes'].insert(0, f"换图复核　{check['reason']}，首组为{label[check['first']['category']]}，"
+                                         f"第二组为{label.get(second.get('category'), check.get('error', '图片不足'))}，结果为{decision}。")
         if review is not None:
             review(facts)
         spec = facts['slots']
@@ -103,6 +111,8 @@ class Plan:
             return de_choice.choose(config, self.group, self.facts, tier, candidates)
 
         record_usage(self.facts, drafts, sku, reserved[0])
+        if self.obs.get('boot_disputed'):
+            return self.reference('两组图片对靴款判断不一致，仅供核对鞋型，不能确认或导出', backend, vote)
         if self.facts.get('missing_main'):
             return self.reference(self.facts['missing_main'], backend, vote)
         try:
@@ -127,10 +137,12 @@ class Plan:
         vote('reference', options)
         picks = self.facts.get('ai_choice', {}).get('titles', [])
         option = next((c for c in options if picks and c['title'] == picks[0]), options[0])
+        query = next((q for q in self.facts['slots']['queries'] if q['phrase'] == option['core']), None)
         assigned = dict(writer_rule_version=slot_writer.REVISION, selected_keyword_category=de_shoes.CATEGORY,
                         backend=backend, vision_tags=self.obs, fact_evidence=self.facts, reference_only=True,
                         composition_tier='reference', strategy='待核词参考稿', fallback_reason=reason,
                         allow_xiyou=self.facts['slots'].get('allow_xiyou', False),
-                        source_notes=[dict(phrase=option['core'], operation='参考核心词', sources=option['sources'])],
+                        reference_query=query, source_notes=[dict(phrase=option['core'], sources=option['sources'],
+                            operation='参考原词' if query else '参考核心词')],
                         search_queries=[], needs_human_review=True, **self.meta)
         return dict(result=dict(title=option['title'], highlight='', issues=[reason]), assigned=assigned)

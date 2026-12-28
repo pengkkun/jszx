@@ -22,6 +22,14 @@ def probes(profiles):
     from collections import Counter
     prefixes = Counter()
     for f in profiles:
+        if 'Schuhe' in f['core_heads']:
+            # The buyer can put the attribute before the audience. Use only
+            # visible full suggestions and subject them to the same report gate.
+            for key, prefix in (('chunky', 'schuhe mit dick'), ('laces', 'schuhe mit schnür'),
+                                ('tread', 'schuhe mit profil'), ('zip', 'schuhe mit reißverschluss h'),
+                                ('warm', 'winter schuhe herren w')):
+                if key in f['features']:
+                    prefixes[prefix] += 1
         for h in f['core_heads']:
             if h not in de_discovery.HEADS:
                 continue

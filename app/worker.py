@@ -239,6 +239,10 @@ class GenerateWorker(QThread):
                     status = '复用识图缓存' if meta['cache_hit'] else '完成识图'
                     self.log.emit(f"{sku} {status}，同款 {meta['image_count']} 张图，准备标题和亮点候选")
                     if cat == de_shoes.CATEGORY:
+                        if check := meta.get('shoe_review'):
+                            result = '仅保留共同结构' if obs['category'] == 'neutral' else (
+                                '已核实鞋型' if check['accepted'] else '未能核实鞋型')
+                            self.log.emit(f"{sku} {check['reason']}，另取同款 {check['additional_images']} 张不同图片，{result}")
                         review = None if self.use_xiyou_system else lambda facts: self._review_expansion(sku, facts)
                         plan = Plan.prepare(group, scoped_bank, obs, meta, review)
                         if self._plan_de_batch:

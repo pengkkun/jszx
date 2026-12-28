@@ -36,6 +36,7 @@ WORDS = {
     'spring': ('Frühling', '', ''),
     'winter': ('Winter', '', ''),
     'lined': ('Gefüttert', 'Gefütterte', ''),
+    'warm': ('Warm', '', ''),
     'casual': ('Freizeit', '', ''),
     'hiking': ('Wandern', '', ''),
     'running': ('Laufen', '', ''),
@@ -292,7 +293,7 @@ NEEDS = {
     'summer': '夏季', 'autumn': '秋季', 'hiking': '徒步', 'canvas': '帆布',
     'spring': '春季', 'winter': '冬季', 'running': '跑步', 'casual': '休闲',
     'flat': '平底', 'lift': '增高', 'chunky': '厚底', 'tread': '鞋底纹路',
-    'elastic_inserts': '弹性拼接', 'lined': '内衬', 'padded': '鞋口衬垫',
+    'elastic_inserts': '弹性拼接', 'warm': '保暖', 'lined': '内衬', 'padded': '鞋口衬垫',
     'heel_loop': '后跟拉环', 'toe_cap': '鞋头包边', 'side_panels': '侧面拼接',
     'round': '圆头', 'textile': '织物外观',
 }
@@ -409,7 +410,10 @@ def keyword_titles(spec, hit, start):
     if spec.get('tier') == 'sample':
         if hit.get('secondary_only') and 'slip' not in hit['attrs']:
             return
-        if spec.get('type_conflict') and (hit['head'] != 'Schuhe' or set(hit['attrs']) != {'slip'}):
+        if spec.get('neutral'):
+            if hit['head'] != 'Schuhe' or not tail_points(spec, hit):
+                return
+        elif spec.get('type_conflict') and (hit['head'] != 'Schuhe' or set(hit['attrs']) != {'slip'}):
             return
         if hit['attrs']:
             yield from _complete(spec, hit, start, hit['phrase'])
@@ -500,7 +504,11 @@ def prepare(product, rows, obs):
         facts['closure_warning'] = '鞋带识别与品名或同款范本冲突，已排除系带与免系带相关词，请核图。'
         facts['review_notes'].insert(0, facts['closure_warning'])
     conflict = obs['category'] != 'outdoor' and bool(re.search(r'登山鞋|徒步鞋|wanderschuh', name, re.I))
-    if conflict:
+    neutral = obs['category'] == 'neutral'
+    if neutral:
+        conflict = True
+        facts['review_notes'].insert(0, '鞋型未确认，只使用两组图共同确认的结构及供货品名明确的属性。')
+    elif conflict:
         facts['review_notes'].insert(0, '需复核：品名指向登山或徒步鞋，识图未确认户外鞋型。请核对主图和品名。')
         for head in ('Sneaker', 'Sportschuhe', 'Turnschuhe'):
             if head in facts['core_heads']:
@@ -531,6 +539,10 @@ def prepare(product, rows, obs):
     if ('chunky' in features and '增高' in name
             and not re.search(r'(?:非|不|无|没有|不含|不带|不是|并非|不支持)\s*增高|增高(?:鞋)?垫|平底|薄底', name)):
         named['lift'] = '增高'
+    if ('winter' in seasons and 'lined' in named and '保暖' in name
+            and 'warm' not in obs.get('absent', ())
+            and not re.search(r'(?:不|非|无|没有|不含|并非|不是|不具备)\s*保暖', name)):
+        named['warm'] = '保暖'
     for k in named:
         features.setdefault(k, WORDS[k][0])
     facts['named_evidence'] = named
@@ -551,7 +563,7 @@ def prepare(product, rows, obs):
         shoe_sets.append({'slip'})
         shoe_sets.extend({season, 'slip'} for season in seasons)
     if 'winter' in seasons:
-        shoe_sets.extend({'winter', k} for k in ('lined', 'zip') if k in features)
+        shoe_sets.extend({'winter', k} for k in ('lined', 'zip', 'warm') if k in features)
     if shoe_sets and 'Schuhe' in grades:
         grades['Schuhe'].update(grade='B', reason='仅用于有结构或适用条件依据的完整长尾')
         if 'Schuhe' not in facts['core_heads']:
@@ -565,7 +577,7 @@ def prepare(product, rows, obs):
     weights.update({k: max(weights.get(k, 0), v) for k, v in {
         'lift': 100, 'canvas': 101, 'mesh': 95, 'breathable': 87, 'light': 81,
         'running': 70, 'summer': 74, 'casual': 56, 'hiking': 90, 'autumn': 68, 'elastic_laces': 93, 'chunky': 96,
-        'flat': 80, 'spring': 68, 'winter': 68, 'lined': 92,
+        'flat': 80, 'spring': 68, 'winter': 68, 'lined': 92, 'warm': 88,
     }.items() if k in named})
     queries, keywords, pending = [], [], []
     uploaded = de_suggestions.uploaded(rows)
@@ -611,8 +623,8 @@ def prepare(product, rows, obs):
                 if seasons:
                     q['season'] = de_season.summarize(traffic, seasons)
             queries.append(q)
-        elif h not in ('Schuhe', 'Trekkingschuhe'):
-            if not q['attrs'] and q.get('head_audience'):
+        elif h not in ('Schuhe', 'Trekkingschuhe') or (neutral and h == 'Schuhe' and not q['attrs']):
+            if not q['attrs'] and (q.get('head_audience') or (neutral and h == 'Schuhe')):
                 q['sources'] = [p['source'] for r in rows if r.get('phrase') == q['original']
                                 for p in r.get('source_file_placements', ())
                                 if p.get('source') and p['source'] != 'xiyou_system']
@@ -631,7 +643,7 @@ def prepare(product, rows, obs):
         weights['low'] = 32
     if 'tread' in weights and obs['category'] != 'outdoor':
         weights['tread'] = min(weights['tread'], 60)
-    families = {**de_shoes.FAMILY, 'lift': 'tread', 'canvas': 'mesh', 'casual': 'occasion', 'running': 'occasion', 'hiking': 'occasion',
+    families = {**de_shoes.FAMILY, 'warm': 'lined', 'lift': 'tread', 'canvas': 'mesh', 'casual': 'occasion', 'running': 'occasion', 'hiking': 'occasion',
                 'elastic_laces': 'laces', 'autumn': 'summer', 'spring': 'summer', 'winter': 'summer'}
     selling, seen = [], set()
     for k in sorted(weights, key=lambda key: -weights[key]):
@@ -670,7 +682,7 @@ def prepare(product, rows, obs):
     facts['slots'] = dict(
         allow_xiyou=bool(product.get('allow_xiyou')),
         nouns={h: h for h in facts['core_heads']}, implicit=de_shoes.IMPLIED,
-        families=families, locale='DE', verified_keywords=True, dual_first=True, type_conflict=conflict,
+        families=families, locale='DE', verified_keywords=True, dual_first=True, type_conflict=conflict, neutral=neutral,
         extended_details={k: v for k, v in LONG_DETAILS.items() if k in features},
         title_forms=forms, sample_layout=layout, sample_forms=sample_forms, tier='strict', single_group_details=True,
         qualifiers={'Schnürschuhe': 'elastic_laces'} if 'elastic_laces' in features else {},

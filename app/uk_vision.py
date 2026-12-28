@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from . import short_pair_v150 as engine
 from .experiment_usage_v136 import collect, summarize
-from .llm import AIError, extract_json
+from .llm import AIBalanceError, AIError, extract_json
 from .testlog_v078 import stage
 from .winter_image_policy_v104 import winter_three_images
 
@@ -89,14 +89,15 @@ def observe(cfg, product, members, store):
     fields = {k: product.get(k) for k in ('name', 'selected_keyword_category')}
     prompt = json.dumps({'product': fields, 'enums': schema, 'features': details},
                         sort_keys=True, ensure_ascii=False, default=str)
-    identity = [system, prompt, product['sku'], product.get('attributes'), product.get('source_title_hints'),
-                selection['representative_sku'], product.get('member_skus'),
-                urlsplit(getattr(cfg, 'base_url', '')).hostname, model, list(urls), used,
-                [sha256(p.get('image_url', {}).get('url', '').encode()).hexdigest() for p in photos]]
-    key = ('de-shoe-photo-' if shoes else 'uk-photo-') + sha256(json.dumps(identity, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
-    obs = store.cached_stage(key)
-    cached = bool(obs)
-    with collect() as usage:
+
+    def classify(photos, used, system, label):
+        identity = [system, prompt, product['sku'], product.get('attributes'), product.get('source_title_hints'),
+                    selection['representative_sku'], product.get('member_skus'),
+                    urlsplit(getattr(cfg, 'base_url', '')).hostname, model, list(urls), used,
+                    [sha256(p.get('image_url', {}).get('url', '').encode()).hexdigest() for p in photos]]
+        key = ('de-shoe-photo-' if shoes else 'uk-photo-') + sha256(json.dumps(identity, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+        obs = store.cached_stage(key)
+        cached = bool(obs)
         if not cached:
             messages = [{'role': 'system', 'content': system},
                         {'role': 'user', 'content': [{'type': 'text', 'text': prompt}, *photos]}]
@@ -106,6 +107,37 @@ def observe(cfg, product, members, store):
             obs = parser(extract_json(raw))
             if obs['category'] != 'other' and obs['confidence'] != 'low':
                 store.cache_stage(key, label, obs)
+        return obs, cached
+
+    review = {}
+    with collect() as usage:
+        obs, cached = classify(photos, used, system, label)
+        reason = de_shoes.review_reason(product, obs) if shoes else ''
+        if reason:
+            remaining = [u for u in urls if u not in used]
+            extra, links, errors = engine.prepare_images_for_vision(remaining, target=3, fresh=True)
+            failed.extend(errors)
+            originals = {p['image_url']['url'] for p in photos}
+            fresh = [(p, u) for p, u in zip(extra, links) if p['image_url']['url'] not in originals]
+            review = dict(reason=reason, first=obs, additional_images=len(fresh), accepted=False)
+            if len(fresh) >= 2:
+                more, links = map(list, zip(*fresh))
+                photos.extend(more)
+                try:
+                    second, hit = classify(more, links, system + de_shoes.REVIEW, '德国男鞋换图复核')
+                except AIBalanceError:
+                    raise
+                except (AIError, ValueError):
+                    cached = False
+                    review['error'] = '复核未取得有效响应'
+                else:
+                    review.update(second=second, cache_hit=hit)
+                    cached = cached and hit
+                    result = de_shoes.reviewed(product, obs, second)
+                    if result:
+                        obs = result
+                        review['accepted'] = True
     return obs, dict(image_count=len(photos), failed_image_count=len(failed),
                      image_sku=selection['representative_sku'], vision_model=model,
-                     cache_hit=cached, usage=summarize(usage))
+                     cache_hit=cached, usage=summarize(usage),
+                     **({'shoe_review': review} if review else {}))

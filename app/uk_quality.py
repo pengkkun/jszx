@@ -293,7 +293,13 @@ def review_lines(assigned):
     if assigned.get('reference_only'):
         facts = assigned.get('fact_evidence') or {}
         choice = facts.get('ai_choice') or {}
-        lines = ['待核词参考稿，核心词加已证实属性，不计作长尾。不能确认或导出。', assigned['fallback_reason']]
+        if q := assigned.get('reference_query'):
+            check = q['suggestion']
+            lines = ['待核词参考稿，原词已核验。整稿不能确认或导出。', assigned['fallback_reason'],
+                     f"原词「{q['phrase']}」　{' / '.join(q['sources'][:2])}",
+                     f"Amazon.de {check['delivery']}　{check['observed']} 输入「{check['prefix']}」第 {check['rank']} 条"]
+        else:
+            lines = ['待核词参考稿，核心词加已证实属性，不计作长尾。不能确认或导出。', assigned['fallback_reason']]
         if choice.get('titles'):
             lines.append(f"AI 从 {choice['count']} 条参考组合中首选　{choice['titles'][0]}")
         return lines + facts.get('review_notes', [])

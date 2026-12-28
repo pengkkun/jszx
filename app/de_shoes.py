@@ -1,5 +1,7 @@
 """German men's trainers. Model returns only visible structure, never copy."""
 
+import re
+
 from .llm import AIError
 from .pair_contract import precise_tail
 
@@ -174,9 +176,56 @@ def source_heads(rows):
     return sources
 
 
-def check_name(product):
-    import re
+REVIEW = """
+These are alternate views of a single variant. Judge the physical shoe independently.
+Use the actual collar shape and outsole, not the styling or the supplier's label.
+A high collar alone does not establish either a boot or a trainer. Distinguish
+a structured boot shaft from the padded collar of a high-top shoe. Explain the
+classification with visible details and photo numbers. If unsure use low confidence."""
 
+
+def review_reason(product, obs):
+    name = product.get('name') or ''
+    if obs['confidence'] == 'low' or obs['category'] == 'other' or not obs['visible']:
+        return '首组图未确认鞋型'
+    if obs['category'] == 'boot':
+        return '首组图疑似靴款'
+    if obs['category'] == 'outdoor' and not re.search(r'登山|徒步|户外|outdoor|wander', name, re.I):
+        return '户外鞋型缺少品名依据'
+    if obs['category'] != 'outdoor' and re.search(r'登山鞋|徒步鞋|wanderschuh', name, re.I):
+        return '品名与户外鞋型不符'
+    return ''
+
+
+def reviewed(product, first, second):
+    """Recover a supported shoe, or just the structure agreed by both views."""
+    if (second['confidence'] == 'low' or second['category'] in ('other', 'boot')
+            or not second['visible']):
+        return None
+    name = product.get('name') or ''
+    cues = {'outdoor': r'登山|徒步|户外|outdoor|wander',
+            'sneaker': r'运动鞋|跑步鞋|板鞋|sneaker', 'casual': r'休闲鞋|布鞋|freizeitschuhe'}
+    supported = (second['confidence'] == 'high' and not review_reason(product, second)
+                 and re.search(cues[second['category']], name, re.I))
+    a, b = set(first['visible']), set(second['visible'])
+    if first['confidence'] == 'low' or first['category'] == 'other' or not a:
+        if not supported:
+            return None
+    else:
+        b &= a
+    absent = set(first['absent']) | set(second['absent'])
+    b -= absent
+    if len(b) < 3:
+        return None
+    if supported and first['category'] != 'boot' and (second['category'] != 'outdoor' or 'tread' in b):
+        return dict(second, visible=sorted(b), absent=sorted(absent))
+    if not b.intersection({'laces', 'slip', 'zip', 'chunky', 'high', 'low', 'mesh'}):
+        return None
+    return dict(category='neutral', confidence='medium', visible=sorted(b), absent=sorted(absent),
+                boot_disputed=first['category'] == 'boot', evidence='仅采用两组图片共同确认的结构')
+
+
+def check_name(product):
     name = product.get('name') or ''
     if re.search(
         r'童鞋|儿童|幼儿|女童|男童|劳保|安全鞋|防砸|磁疗|靴|高尔夫|跆拳道|\b(?:damen|kinder|sicherheitsschuhe|stiefel)\b',
@@ -236,8 +285,6 @@ def attribute_ranking(features, category, rows, pool):
 
 
 def facts_for(product, rows, obs, *, min_heads=3):
-    import re
-
     check_name(product)
     tags = set(obs['visible'])
     if obs['category'] in ('boot', 'other') or obs['confidence'] == 'low' or not tags:
@@ -250,7 +297,11 @@ def facts_for(product, rows, obs, *, min_heads=3):
         allowed['Schnürschuhe'] = ('A', '可见鞋带')
     if 'slip' in tags:
         allowed['Schlupfschuhe'] = ('A', '无系带套脚结构')
-    if obs['category'] == 'outdoor':
+    if obs['category'] == 'neutral':
+        if '休闲' not in name:
+            allowed.pop('Freizeitschuhe')
+        min_heads = 1
+    elif obs['category'] == 'outdoor':
         if re.search(r'登山|徒步|户外|outdoor|wander', name, re.IGNORECASE):
             allowed['Outdoorschuhe'] = ('S', '户外品名与鞋型相符')
             if 'tread' in tags and re.search(r'徒步|登山|wander', name, re.IGNORECASE):
@@ -276,7 +327,7 @@ def facts_for(product, rows, obs, *, min_heads=3):
     sources = source_heads(rows)
     # The generic suffix is already covered by a compound like Halbschuhe.
     # Keep it as a fallback for small user banks, not as an extra repetition.
-    if len(set(allowed).intersection(sources) - {'Schuhe'}) >= 3:
+    if obs['category'] != 'neutral' and len(set(allowed).intersection(sources) - {'Schuhe'}) >= 3:
         allowed.pop('Schuhe')
     grades = {}
     for head, item in sources.items():

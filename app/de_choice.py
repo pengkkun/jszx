@@ -67,12 +67,27 @@ def allocation_review(options, leads, matching_highlights, context):
 
 
 def reference_options(facts):
+    from . import de_slots
     spec = facts['slots']
+    # If the classification is disputed, keep the strongest verified neutral
+    # opening intact. A reference has no highlight and cannot be approved.
+    if spec.get('neutral') and spec['queries']:
+        sample = list(de_slots.attempts(facts))[-1]['slots']
+        ranked = []
+        for title, hit, keys, _ in slot_writer.titles(sample):
+            rank = de_slots.search_rank(sample, hit, None, 0)
+            detail = de_slots.detail_rank(sample, hit, None, keys)
+            ranked.append((rank, detail, title, hit))
+        if ranked:
+            ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+            return [dict(title=title, core=hit['phrase'], sources=hit['sources'])
+                    for rank, _, title, hit in ranked[:10] if rank == ranked[0][0]]
     options = []
     for row in spec['keywords']:
-        if row['attrs'] or not row.get('sources') or row['head'] in spec['title_only']:
+        neutral = spec.get('neutral') and row['head'] == 'Schuhe'
+        if row['attrs'] or not row.get('sources') or (not neutral and row['head'] in spec['title_only']):
             continue
-        if spec['type_conflict'] and row['head'] not in ('Freizeitschuhe', 'Halbschuhe', 'Schnürschuhe'):
+        if spec['type_conflict'] and not neutral and row['head'] not in ('Freizeitschuhe', 'Halbschuhe', 'Schnürschuhe'):
             continue
         keys = [k for k in facts['selling_points'] if spec['details'].get(k) and k not in ('hiking', 'casual')
                 and slot_writer.claims(spec, [k], row['head'])]
