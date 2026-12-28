@@ -1210,10 +1210,13 @@ class MainWindow(QMainWindow):
         jobs=self.store.tasks();self.job_table.setRowCount(len(jobs))
         self.dashboard_tasks.setRowCount(min(len(jobs),10))
         for i,j in enumerate(jobs):
-            data=[j['id'],j['label'],j['status'],j['total'],j['done'],j['failed'],j['created_at']]
+            status = j['status']
+            if j.get('pending_terms'):
+                status = ('待复核' if status == '已完成' else status) + f" · 待核词 {j['pending_terms']}"
+            data=[j['id'],j['label'],status,j['total'],j['done'],j['failed'],j['created_at']]
             for col,value in enumerate(data):self.job_table.setItem(i,col,cell(value))
             if i<10:
-                short=[j['id'],j['status'],j['total'],j['done'],j['failed'],j['created_at']]
+                short=[j['id'],status,j['total'],j['done'],j['failed'],j['created_at']]
                 for col,value in enumerate(short):self.dashboard_tasks.setItem(i,col,cell(value))
 
     def configure_bank(self):
@@ -1292,6 +1295,7 @@ class MainWindow(QMainWindow):
 
         def refresh_sys(*_):
             sys_chk.setChecked(False)
+            sys_chk.setText('额外加入西柚洞察词库 · 同等相关性下优先使用')
             try:
                 key = bank_category(target.currentData(), fallback.currentData())
                 sys_chk.setEnabled(allow_system)
@@ -1299,8 +1303,10 @@ class MainWindow(QMainWindow):
                 sys_status.setText(f'西柚分库：{key[:2]} → {key[2:]}。确认生成后先查库，空库或满 30 天时'
                                    f'自动查询 {len(seeds_for(key))} 页，消耗主机额度。{failure}')
                 if key == 'DE男士运动鞋' and uk_upper and not experiment:
-                    sys_status.setText('德国男鞋默认优先采用已存 ABA 周榜的合格原词，读取榜单免费。'
-                                       '勾选后另加普通西柚词库。' + sys_status.text())
+                    sys_chk.setText('西柚补词 · 核验通过的表外原词可直接用于本批标题')
+                    sys_status.setText('默认仅用勾选的上传词表。自动查德国站网页下拉，AI 按款识图、选稿，会消耗模型额度。'
+                                       '勾选补词后核对西柚德国榜单、下拉与商品证据。本机或主机可另查最多 50 条表外词的'
+                                       ' 52 周数据，消耗西柚额度。局域网客户端只读已有数据。')
             except ValueError as exc:
                 sys_chk.setEnabled(False)
                 sys_status.setText(str(exc))
@@ -1503,7 +1509,9 @@ class MainWindow(QMainWindow):
                     '生成未达标·需复核' if errors else
                     '待审核' if pair_contract.is_pair(d.get('assigned')) or version in (WRITER_VERSION,*PYJAMAS_VERSIONS,OUTERWEAR_VERSION) else '旧版草稿·可人工复核')
             data=d.get('assigned') or {}
-            if (pair_contract.is_pair(data) and data.get('selected_keyword_category')=='DE男士运动鞋'
+            if data.get('reference_only'):
+                status='待核词·仅参考'
+            elif (pair_contract.is_pair(data) and data.get('selected_keyword_category')=='DE男士运动鞋'
                     and len(data.get('search_queries') or [])!=(1 if data.get('composition_tier')=='sample' else 2)):
                 status='长尾依据不全·需重生成'
                 errors=max(1,errors)
@@ -1592,6 +1600,8 @@ class MainWindow(QMainWindow):
                      if (d.get('assigned') or {}).get('writer_rule_version') in WINTER_VERSIONS
                      else d['issues'])
         status='成功（人工确认）' if manual_override_valid(d) else ('已审核确认' if d['approved'] and not blocking(live_issues) else ('生成未达标·需复核' if blocking(live_issues) else '待审核'))
+        if d['assigned'].get('reference_only'):
+            status='待核词参考稿，不能确认或导出'
         self.review_sku.setText(f'SKU：{sku}  ·  {status}')
         original_text='原标题（G）：'+(p['original_title'] or p['name'] or '无')
         old_h=p.get('attributes',{}).get('原标题亮点','')
@@ -1616,6 +1626,8 @@ class MainWindow(QMainWindow):
                 self.title_header_label.setText('德国男鞋 · 65–75字符 · ' + (
                     label + '　' + '  /  '.join(tails) if len(tails)==len(d['assigned'].get('search_queries') or [])==expected
                     else '长尾证据不全，需重新生成'))
+                if d['assigned'].get('reference_only'):
+                    self.title_header_label.setText('德国男鞋 · 待核词参考稿 · 核心词与属性，不计作长尾')
             self.title_edit.setPlaceholderText('65–75字符短标题；两个互补搜索长尾，优先有来源的真实卖点。')
             low = pair_contract.highlight_min(d['assigned'])
             self.highlight_header_label.setText(f'亮点复核 · {low}–125字符 · 组间英文逗号分隔')
@@ -1688,13 +1700,16 @@ class MainWindow(QMainWindow):
                 if isinstance(n,dict):texts.append('来源：'+str(n.get('phrase',''))+'（'+str(n.get('operation',''))+'）'+'、'.join(n.get('sources') or []))
             for k,obs in (assign.get('vision_facts') or {}).items():
                 if isinstance(obs,dict):texts.append('识图 '+str(k)+'：'+str(obs.get('value',''))+' / '+str(obs.get('confidence','')))
-            if assign.get('strategy') and 'pair_count' in assign:
+            if assign.get('reference_only'):
+                from .uk_quality import review_lines
+                texts.extend(review_lines(assign))
+            elif assign.get('strategy') and 'pair_count' in assign:
                 status = '复用缓存' if assign.get('cache_hit') else '新识图'
                 texts.append(f"{status} · {assign.get('image_sku')} · {assign.get('image_count')} 张图")
                 texts.append(f"词库 {assign['bank_count']} 行，匹配 {assign['candidate_count']} 词，比较 {assign['pair_count']} 组")
                 if assign.get('quality_review'):
                     from .uk_quality import review_lines
-                    texts.append('本地策略　'+assign['strategy'])
+                    texts.append('组合方式　'+assign['strategy'])
                     texts.extend(review_lines(assign))
                 else:
                     texts.append(f"本地策略 {assign['strategy']} · {assign['score']} / 100")

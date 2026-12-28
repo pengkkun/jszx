@@ -66,7 +66,7 @@ def load(store):
     return values
 
 
-def refresh(store, url, terms):
+def query(url, terms, *, publication_lag=False):
     from .xiyou_keywords import mcp_call
     if not url:
         raise ValueError('请先在本机或主机配置西柚 MCP 链接')
@@ -74,6 +74,9 @@ def refresh(store, url, terms):
         raise ValueError('每批查询 1–100 条已查验原词')
     today = date.today()
     end = today - timedelta(days=today.weekday() + 2) if today.weekday() != 6 else today - timedelta(days=1)
+    # Early in the week the immediately preceding report can be unpublished.
+    if publication_lag and (today - end).days < 4:
+        end -= timedelta(days=7)
     try:
         response = mcp_call(url, TOOL, dict(
             country='DE', keywords=terms, start_week=(end - timedelta(days=363)).isoformat(),
@@ -84,8 +87,13 @@ def refresh(store, url, terms):
             raise ValueError('周报日期或周数不完整')
     except Exception:
         raise ValueError('未取得完整西柚周报，请检查连接、额度和可用日期。上次记录未变。') from None
-    save(store, result)
     return result, response.get('cost_credits')
+
+
+def refresh(store, url, terms):
+    result, cost = query(url, terms)
+    save(store, {**load(store), **result})
+    return result, cost
 
 
 def pair_priority(first, second):

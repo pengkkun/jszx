@@ -1,4 +1,4 @@
-"""Optional, user-initiated Amazon.de search-box checks in an isolated browser."""
+"""Amazon.de search-box checks in an isolated browser with a verified delivery area."""
 from datetime import date
 
 from . import de_search, de_suggestions
@@ -36,30 +36,43 @@ def _berlin(page):
     _location(page)
 
 
-def inspect(terms):
+def inspect(terms, cancelled=None):
     """Return visible, complete suggestions only. Never infer a match from an API."""
-    try:
-        from playwright.sync_api import sync_playwright, Error
-    except ImportError:
-        raise ValueError('请安装 Playwright 和 Chromium，或使用导入德国站下拉记录。') from None
     prefixes = {}
     for term in terms:
         start, last = term.rsplit(' ', 1)
         prefix = start + ' ' + last[:1]
         if term != prefix:
             prefixes.setdefault(prefix, set()).add(term)
+    return search(prefixes, cancelled)
+
+
+def search(prefixes, cancelled=None):
+    """A None target set discovers visible queries outside any workbook."""
     matched = {}
     if not prefixes:
         return []
     try:
+        from playwright.sync_api import sync_playwright, Error
+    except ImportError:
+        raise ValueError('请安装 Playwright 和 Chromium，或使用导入德国站下拉记录。') from None
+    try:
         with sync_playwright() as engine:
-            browser = engine.chromium.launch(headless=True)
+            # Windows installs often have Edge but no Playwright browser bundle.
+            from pathlib import Path
+            import sys
+            if sys.platform == 'win32' and not Path(engine.chromium.executable_path).exists():
+                browser = engine.chromium.launch(channel='msedge', headless=True)
+            else:
+                browser = engine.chromium.launch(headless=True)
             try:
                 page = browser.new_page(locale='de-DE')
                 _berlin(page)
                 box = page.locator('#twotabsearchtextbox')
                 suggestions = page.locator('.s-suggestion:visible')
                 for prefix, wanted in prefixes.items():
+                    if cancelled and cancelled.is_set():
+                        break
                     box.fill('', timeout=7000)
                     page.wait_for_timeout(300)
                     box.fill(prefix[:-1], timeout=7000)
@@ -70,7 +83,8 @@ def inspect(terms):
                         raise ValueError('德国站搜索框内容变化，已停止查验。')
                     for rank, raw in enumerate(suggestions.all_inner_texts(), 1):
                         term = de_suggestions.key(raw)
-                        if term in wanted and term not in matched:
+                        if (term.startswith(prefix) and term != prefix and precise_tail(term)
+                                and (wanted is None or term in wanted) and term not in matched):
                             matched[term] = de_suggestions.checked(dict(
                                 site='Amazon.de', phrase=term, prefix=prefix, rank=rank,
                                 observed=date.today().isoformat(), delivery='10115 Berlin'))

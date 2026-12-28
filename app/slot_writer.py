@@ -265,7 +265,7 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
                             reserved, prior_highlights, backend, facts)
 
 
-def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts):
+def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts, vote=None):
     if facts['slots'].get('tier') != 'strict':
         return _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts)
     from . import de_slots
@@ -274,7 +274,7 @@ def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights
         spec = attempt['slots']
         tier = spec['tier']
         try:
-            rep = _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, attempt)
+            rep = _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, attempt, vote)
         except NoCombination as exc:
             failures.append(de_slots.STRATEGIES[tier] + ' · ' + str(exc))
             continue
@@ -286,14 +286,14 @@ def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights
             assigned.update(fallback_reason=' / '.join(failures), needs_human_review=True)
             rep['result']['issues'].append('请复核二次组合 · ' + assigned['strategy'])
         return rep
-    raise AIError('未找到符合商品证据及长度要求的组合。' + ' / '.join(failures))
+    raise NoCombination('未找到符合商品证据及长度要求的组合。' + ' / '.join(failures))
 
 
 class NoCombination(AIError):
     """Only an exhausted candidate set permits a retry at a lower tier."""
 
 
-def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts):
+def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts, vote=None):
     spec = facts['slots']
     if not spec['queries']:
         raise AIError('需复核：没有符合商品依据的四词以上原长尾，请补充对应词库')
@@ -317,11 +317,12 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
                     continue
                 front = hit.get('front')
                 details = (front['attr'], *keys) if front else keys
-                relevance = (search_rank(spec, hit, second, repeats), detail_rank(spec, hit, second, details))
+                search = search_rank(spec, hit, second, repeats)
+                relevance = (search, detail_rank(spec, hit, second, details))
                 if spec.get('tier') == 'sample':
                     opening = normalized(front['text'] if front else hit['phrase']) + ' '
                     reuse = sum(t.startswith(opening) for t in prior_titles)
-                    relevance = (relevance[0], -reuse, not front, relevance[1])
+                    relevance = (search, -reuse, not front, relevance[-1])
             else:
                 relevance = (*relevance, -repeats)
         if spec.get('locale') == 'DE' and not spec.get('selling_points'):
@@ -337,16 +338,30 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
         rank = (relevance, value, -abs(len(title)-70))
         options.append((rank, title, hit, keys, used))
     memo = {}
+
+    def matching_highlights(hit, used):
+        heads = title_heads(hit)
+        state = frozenset(heads), frozenset(used)
+        if state not in memo:
+            memo[state] = list(highlights(spec, pool, heads, used, prior_highlights, combos))
+        return memo[state]
+
+    options.sort(key=lambda x: x[0], reverse=True)
+    picks = {}
+    if vote and spec.get('dual_first'):
+        from .de_choice import shortlist
+        candidates = shortlist(options, matching_highlights, spec['tier'])
+        if candidates:
+            picks = vote(spec['tier'], candidates)
+            options.sort(key=lambda x: picks.get(x[1], 0), reverse=True)
     accepted = None
-    for rank, title, hit, keys, used in sorted(options, key=lambda x: x[0], reverse=True):
-        if accepted is not None and rank[0] < accepted:
+    for rank, title, hit, keys, used in options:
+        decision = picks.get(title, 0), rank[0]
+        if accepted is not None and decision < accepted:
             break
         first = hit['head']
         occupied_heads = title_heads(hit)
-        state = frozenset(occupied_heads), frozenset(used)
-        if state not in memo:
-            memo[state] = list(highlights(spec, pool, occupied_heads, used, prior_highlights, combos))
-        for text, groups in memo[state]:
+        for text, groups in matching_highlights(hit, used):
             heads = [*occupied_heads, *(g[1] for g in groups)]
             exact = int(bool(groups[0][4]))
             priority = (len(heads), exact, int(facts['head_grades'][first]['grade'] == 'A'),
@@ -359,7 +374,7 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
                 base['novelty'] -= 3
             contest.offer(priority, title, text, base, rank, (hit, keys, groups))
         if contest.choices:
-            accepted = rank[0]
+            accepted = decision
         if len(contest.choices) == 3 and len(memo) >= 18:
             break
     if not contest.choices:
@@ -424,6 +439,7 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
     if spec.get('dual_first'):
         if len(leads) != (1 if spec.get('tier') == 'sample' else 2):
             raise AIError('未出稿，德国男鞋缺少第二条已核实长尾')
+        assigned['allow_xiyou'] = spec.get('allow_xiyou', False)
         assigned['search_queries'] = leads
         assigned['strategy'] = '双长尾'
     return dict(result=dict(title=best.title, highlight=best.highlight, mechanical_pass=True, issues=[]),

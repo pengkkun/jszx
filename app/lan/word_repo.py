@@ -100,6 +100,10 @@ class ManagedWordRepository(LocalWordRepository):
         from ..de_expansion import import_history
         return import_history(self._store, response)
 
+    def lookup_de_terms(self, terms):
+        from ..de_traffic import query
+        return query(self._mcp_url, terms, publication_lag=True)
+
     def refresh_aba(self):
         from ..de_aba import refresh
         return refresh(self._store, self._mcp_url)

@@ -137,6 +137,22 @@ def read_book(path):
         < 3
     ):
         return []
+    if '男士运动鞋' not in Path(path).name:
+        # An unlabelled workbook needs explicit men's queries, not just shoe nouns.
+        genders = {'herren': set(), 'damen': set()}
+        for sheet, rows in sheets:
+            if sheet not in ('关键词、属性词', '长尾词', '热搜词', '关键词挖掘', '西柚找词'):
+                continue
+            for row in rows:
+                for value in row[::2]:
+                    if not isinstance(value, str) or not heads(value):
+                        continue
+                    words = value.lower().split()
+                    for gender in genders:
+                        if gender in words:
+                            genders[gender].add(value.lower())
+        if len(genders['herren']) < 3 or len(genders['damen']) >= len(genders['herren']):
+            return []
     merged = {}
     for sheet, rows in sheets:
         if not rows:

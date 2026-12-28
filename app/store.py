@@ -568,6 +568,8 @@ class Store:
             c.execute('DELETE FROM keywords')
 
     def save_draft(self, sku, title, bullets, assigned, issues, approved=False):
+        if approved and (assigned or {}).get('reference_only'):
+            raise ValueError('待核词参考稿不能确认')
         with self.conn() as c:
             c.execute('''INSERT INTO drafts(sku,title,bullets,assigned,issues,approved,updated_at)
                 VALUES(?,?,?,?,?,?,?) ON CONFLICT(sku) DO UPDATE SET title=excluded.title,
@@ -606,6 +608,8 @@ class Store:
         return rows
 
     def approve(self, sku, value=True):
+        if value and ((self.draft(sku) or {}).get('assigned') or {}).get('reference_only'):
+            raise ValueError('待核词参考稿不能确认')
         with self.conn() as c: c.execute('UPDATE drafts SET approved=?,updated_at=? WHERE sku=?', (int(value),timestamp(),sku))
 
     def manual_approve_draft(self, sku, method='single_review', expected_title=None, expected_bullets=None):
@@ -709,7 +713,9 @@ class Store:
 
     def tasks(self):
         with self.conn() as c:
-            return [dict(x) for x in c.execute('SELECT * FROM tasks ORDER BY id DESC LIMIT 100')]
+            return [dict(x) for x in c.execute('''SELECT tasks.*,
+                (SELECT COUNT(*) FROM task_items WHERE task_id=tasks.id AND status='待核词') AS pending_terms
+                FROM tasks ORDER BY id DESC LIMIT 100''')]
 
     def failed_skus(self, task_id):
         with self.conn() as c:

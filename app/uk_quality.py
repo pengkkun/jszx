@@ -290,6 +290,13 @@ def explanation(review):
 
 
 def review_lines(assigned):
+    if assigned.get('reference_only'):
+        facts = assigned.get('fact_evidence') or {}
+        choice = facts.get('ai_choice') or {}
+        lines = ['待核词参考稿，核心词加已证实属性，不计作长尾。不能确认或导出。', assigned['fallback_reason']]
+        if choice.get('titles'):
+            lines.append(f"AI 从 {choice['count']} 条参考组合中首选　{choice['titles'][0]}")
+        return lines + facts.get('review_notes', [])
     review = assigned.get('quality_review')
     if not review:
         return []
@@ -320,6 +327,16 @@ def review_lines(assigned):
         if query.get('suggestion'):
             from . import de_aba, de_season, de_slots, de_traffic
             spec = assigned['fact_evidence'].get('slots') or {}
+            lines.append('本批词源　' + ('上传词表＋西柚核验补词' if assigned.get('allow_xiyou') else '仅上传词表'))
+            choice = assigned['fact_evidence'].get('ai_choice', {})
+            if choice.get('titles'):
+                rank = choice.get('selected')
+                lines.append(f"AI 从 {choice['count']} 条中首选　{choice['titles'][0]}")
+                points = assigned['fact_evidence']['features']
+                lines.append('AI 推荐卖点顺序　' + ' / '.join(points.get(k, k) for k in choice['points']))
+                lines.append(f'采用 AI 第 {rank} 选' if rank else '经搜索排序、跨款去重和亮点校验，另选合规组合。')
+            elif choice.get('warning'):
+                lines.append(choice['warning'])
             window = (assigned.get('fact_evidence') or {}).get('season_window', {})
             if window.get('evidence'):
                 lines.append(f"商品适用季节　{window['label']} · 供货品名「{' / '.join(window['evidence'])}」")
@@ -330,6 +347,10 @@ def review_lines(assigned):
                 lines.append(f'首轮可用的双长尾需求组合　{count} 种，已合并同义词序和属性后缀')
             for i, lead in enumerate(leads, 1):
                 check = lead['suggestion']
+                lines.append(f"长尾 {i} 来源　" + ' / '.join(lead['sources']))
+                if lead.get('external'):
+                    proof = lead['external']
+                    lines.append(f"西柚入选依据　{proof['end']} · ABA {proof['rank'] or '无'} · 周搜索量 {proof['volume'] or '无'}")
                 if spec.get('verified_keywords'):
                     points = ' / '.join(de_slots.tail_points(spec, lead)) or '无'
                     issue = de_slots.precision_issue(spec, lead)
@@ -366,7 +387,7 @@ def review_lines(assigned):
                         elif shared:
                             reason = '与主长尾重复 ' + ' / '.join(sorted(shared))
                     lines.append(f"{reason}　{other['phrase']} · 输入「{check['prefix']}」第 {check['rank']} 条"
-                                 f" · {check['delivery']} · {check['observed']} · {other['uploaded_sources'][0]}")
+                                 f" · {check['delivery']} · {check['observed']} · {other['sources'][0]}")
                     if other.get('aba_board'):
                         lines.append('西柚 ' + de_aba.describe(other['aba_board']))
                     if window.get('evidence'):
@@ -382,7 +403,7 @@ def review_lines(assigned):
             elif query.get('aba_board') and query.get('reference'):
                 lines.append('保留同款自建标题的榜单原词开头')
             else:
-                lines.append('其他词序 · 保留上传词库原序，请复核')
+                lines.append('其他词序 · 保留原词词序，请复核')
         if query.get('position'):
             lines.append(f"西柚同类词库顺序　{query['position']}（非搜索量）")
     facts = assigned.get('fact_evidence') or {}

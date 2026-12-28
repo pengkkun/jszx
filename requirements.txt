@@ -10,3 +10,4 @@ Pillow>=10,<13  # Background thumbnail resizing / bounded vision JPEGs
 xlrd>=2,<3  # Genuine legacy .xls files
 
 scipy>=1.11,<2  # Shared deterministic MILP engine
+playwright>=1.45,<2  # German Amazon search-box verification

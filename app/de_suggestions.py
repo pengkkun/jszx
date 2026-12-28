@@ -68,5 +68,18 @@ def verified(hit):
         record = checked(hit.get('suggestion'))
     except ValueError:
         return False
-    return (bool(hit.get('uploaded_sources')) and hit['uploaded_sources'] == hit.get('sources') and
-            key(hit['phrase']) == key(hit['original']) == record['phrase'])
+    if not key(hit['phrase']) == key(hit['original']) == record['phrase']:
+        return False
+    if 'external' not in hit:
+        return bool(hit.get('uploaded_sources')) and hit['uploaded_sources'] == hit.get('sources')
+    proof = hit['external']
+    if not isinstance(proof, dict) or hit.get('uploaded_sources'):
+        return False
+    try:
+        day = date.fromisoformat(proof['end'])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (proof.get('source') in ('西柚德国周报', '西柚德国历史榜', '西柚德国 ABA 周榜')
+            and proof.get('country') == 'DE' and proof.get('phrase') == record['phrase']
+            and hit.get('sources') == [proof['source']] and day < date.today()
+            and any(type(proof.get(k)) is int and proof[k] > 0 for k in ('rank', 'volume')))

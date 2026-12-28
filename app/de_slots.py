@@ -3,7 +3,6 @@ import re
 from itertools import combinations, product
 from . import de_search, de_shoes, de_suggestions, de_season, slot_writer
 from .keywords import normalized
-from .llm import AIError
 from .pair_contract import precise_tail
 
 # Title slot, inflected plural adjective (if possible), noun detail for a group.
@@ -476,7 +475,7 @@ def named_features(name, obs):
 def prepare(product, rows, obs):
     name = product.get('name') or ''
     ref = product.get('search_reference') or ''
-    no_laces = re.search('无鞋带|免系带|无系带', name)
+    no_laces = re.search('无鞋带|免系带|无系带|一脚蹬|一脚登', name)
     explicit_laces = re.search('系带|鞋带', name) and not no_laces
     # Conflicting evidence rules out both closure claims, including implied
     # shoe nouns. Filter before ranking so another supported fact can take over.
@@ -526,7 +525,9 @@ def prepare(product, rows, obs):
     facts['named_evidence'] = named
     grades = facts['head_grades']
     # Permit the generic noun only inside a complete query backed by these facts.
-    shoe_sets = []
+    shoe_sets = [{k} for k in ('laces', 'chunky', 'flat', 'tread', 'zip', 'elastic_laces') if k in features]
+    if 'mesh' in features:
+        shoe_sets.extend([{'mesh', 'light'}, {'summer', 'breathable'}])
     if 'light' in named:
         shoe_sets.extend({season, 'light'} for season in seasons)
     if {'breathable', 'light'} <= named.keys() and 'mesh' in features:
@@ -537,7 +538,7 @@ def prepare(product, rows, obs):
     if 'winter' in seasons:
         shoe_sets.extend({'winter', k} for k in ('lined', 'zip') if k in features)
     if shoe_sets and 'Schuhe' in grades:
-        grades['Schuhe'].update(grade='B', reason='仅用于核实过的季节、透气轻便或免系带完整长尾')
+        grades['Schuhe'].update(grade='B', reason='仅用于有结构或适用条件依据的完整长尾')
         if 'Schuhe' not in facts['core_heads']:
             facts['core_heads'].append('Schuhe')
     if ('Trekkingschuhe' in grades and obs['category'] == 'outdoor'
@@ -587,9 +588,15 @@ def prepare(product, rows, obs):
             if {'luftig', 'luftige'} & set(normalized(q['phrase']).split()) and 'mesh' not in features:
                 continue
             term = de_suggestions.key(q['original'])
-            if not q['attrs'] or term not in uploaded:
+            if not q['attrs']:
                 continue
-            q['sources'] = q['uploaded_sources'] = uploaded[term]
+            if term in uploaded:
+                q['sources'] = q['uploaded_sources'] = uploaded[term]
+            elif product.get('allow_xiyou') and term in product.get('de_external', {}):
+                q['external'] = product['de_external'][term]
+                q['sources'] = [q['external']['source']]
+            else:
+                continue
             q['suggestion'] = product.get('de_suggestions', {}).get(term)
             if not de_suggestions.verified(q):
                 pending.append(q['original'])
@@ -620,9 +627,8 @@ def prepare(product, rows, obs):
                                 if p.get('source') and p['source'] != 'xiyou_system']
             keywords.append(q)
     if not any(not q.get('secondary_only') or 'slip' in q['attrs'] for q in queries):
-        if pending:
-            raise AIError('需查验 Amazon.de 下拉原词：' + ' / '.join(pending[:6]))
-        raise AIError('需复核：没有符合商品依据的四词以上主长尾，请补充对应词库和下拉记录')
+        facts['missing_main'] = ('需查验 Amazon.de 下拉原词 ' + ' / '.join(pending[:6]) if pending
+                                 else '缺少与商品证据匹配、已核验的四词以上主长尾')
     facts['pending_suggestions'] = pending
     facts['search_anchors'] = queries
     sample_forms, layout = sample_layout(ref or '', features)
@@ -631,6 +637,7 @@ def prepare(product, rows, obs):
     forms = {k: v for k, v in sample_forms.items() if k in NEEDS and
              (k in selling or weights.get(k, 0) >= 70)}
     facts['slots'] = dict(
+        allow_xiyou=bool(product.get('allow_xiyou')),
         nouns={h: h for h in facts['core_heads']}, implicit=de_shoes.IMPLIED,
         families=families, locale='DE', verified_keywords=True, dual_first=True, type_conflict=conflict,
         extended_details={k: v for k, v in LONG_DETAILS.items() if k in features},

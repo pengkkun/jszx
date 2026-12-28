@@ -128,7 +128,7 @@ def read_upload(path):
     from .outerwear_sources_v123 import is_outerwear_keyword_file, read_outerwear_bank
     from .winter_category_v101 import is_winter_keyword_file
     excel=Path(path).suffix.lower() in ('.xlsx','.xlsm')
-    if (excel or Path(path).suffix.lower()=='.xls') and '男士运动鞋' in Path(path).name:
+    if excel or Path(path).suffix.lower()=='.xls':
         from .de_shoe_bank import read_book
         shoes=read_book(path)
         if shoes:

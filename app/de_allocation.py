@@ -2,7 +2,7 @@
 from collections import Counter
 from dataclasses import dataclass
 
-from . import de_shoes, de_slots, de_suggestions, slot_writer
+from . import de_choice, de_shoes, de_slots, de_suggestions, slot_writer
 from .keywords import normalized
 
 
@@ -17,7 +17,7 @@ def batch_summary(drafts, total):
         single_choice += len(anchors) == 1
         terms.update(q['phrase'] for q in data.get('search_queries', ()))
     lines = [f"德国男鞋共 {total} 款 · 精准双长尾 {modes['strict']} · 互补双长尾 {modes['support']} · "
-             f"范本单长尾 {modes['sample']} · 其他已确认稿 {modes['previous']} · 未完成 {total - sum(modes.values())}",
+             f"范本单长尾 {modes['sample']} · 待核词参考稿 {modes['reference']} · 其他已确认稿 {modes['previous']} · 未完成 {total - sum(modes.values())}",
              f"出稿中仅一条合格候选的有 {single_choice} 款。实际采用原词共 {len(terms)} 条。"]
     if terms:
         word, count = terms.most_common(1)[0]
@@ -63,6 +63,7 @@ class Plan:
     meta: dict
     bank_count: int
     pair_count: int
+    group: dict
 
     @classmethod
     def prepare(cls, group, rows, obs, meta, review=None):
@@ -74,11 +75,42 @@ class Plan:
         # suffix spellings, colours, sizes or images of this parent.
         pairs = {frozenset((intent(hit), intent(hit['secondary'])))
                  for _, hit, _, _ in slot_writer.titles(spec)}
-        return cls(facts, obs, meta, len(rows), len(pairs))
+        return cls(facts, obs, meta, len(rows), len(pairs),
+                   {k:group.get(k, '') for k in ('name', 'search_reference')})
 
-    def compose(self, drafts, sku, reserved, highlights, backend):
+    def compose(self, drafts, sku, reserved, highlights, backend, config=None):
+        def vote(tier, candidates):
+            return de_choice.choose(config, self.group, self.facts, tier, candidates)
+
         record_usage(self.facts, drafts, sku, reserved[0])
-        rep = slot_writer.compose_prepared(de_shoes.CATEGORY, self.bank_count, self.obs,
-                                           self.meta, reserved, highlights, backend, self.facts)
+        if self.facts.get('missing_main'):
+            return self.reference(self.facts['missing_main'], backend, vote)
+        try:
+            rep = slot_writer.compose_prepared(de_shoes.CATEGORY, self.bank_count, self.obs,
+                                               self.meta, reserved, highlights, backend, self.facts, vote=vote)
+        except slot_writer.NoCombination as exc:
+            return self.reference(str(exc), backend, vote)
+        if self.facts.get('ai_choice'):
+            rep['assigned']['fact_evidence']['ai_choice'] = self.facts['ai_choice']
+        picks = self.facts.get('ai_choice', {}).get('titles', [])
+        if picks:
+            self.facts['ai_choice']['selected'] = (picks.index(rep['result']['title']) + 1
+                                                    if rep['result']['title'] in picks else 0)
         rep['assigned']['selected_composition']['intent_pair_count'] = self.pair_count
         return rep
+
+    def reference(self, reason, backend, vote):
+        from .llm import AIError
+        options = de_choice.reference_options(self.facts)
+        if not options:
+            raise AIError(reason)
+        vote('reference', options)
+        picks = self.facts.get('ai_choice', {}).get('titles', [])
+        option = next((c for c in options if picks and c['title'] == picks[0]), options[0])
+        assigned = dict(writer_rule_version=slot_writer.REVISION, selected_keyword_category=de_shoes.CATEGORY,
+                        backend=backend, vision_tags=self.obs, fact_evidence=self.facts, reference_only=True,
+                        composition_tier='reference', strategy='待核词参考稿', fallback_reason=reason,
+                        allow_xiyou=self.facts['slots'].get('allow_xiyou', False),
+                        source_notes=[dict(phrase=option['core'], operation='参考核心词', sources=option['sources'])],
+                        search_queries=[], needs_human_review=True, **self.meta)
+        return dict(result=dict(title=option['title'], highlight='', issues=[reason]), assigned=assigned)

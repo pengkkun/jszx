@@ -152,7 +152,7 @@ def inspect_aba(window):
         summary = f"{board['start']} 至 {board['end']} · 去重 {len(board['rows'])} 条"
         summary += ' · 优先参与选词' if valid else ' · 已过期，仅供查看'
     layout.addWidget(QLabel(summary + '　周报结束超过 14 天后停止优先排序。'))
-    layout.addWidget(QLabel('榜单只影响当前档位的原词排序。生成时按当批所选词表、下拉记录和商品证据重新筛选。'))
+    layout.addWidget(QLabel('默认榜单只参与上传原词排序。开启西柚补词后，表外词也须核对网页下拉与商品证据。'))
     row = QHBoxLayout()
     layout.addLayout(row)
     seeds = QComboBox()
@@ -228,10 +228,11 @@ def inspect_aba(window):
     verify.clicked.connect(verify_pending)
 
     def update(history):
-        if history and not 1 <= len(checks) <= 100:
-            window.warn('原词数量不符', '需要 1–100 条本机下拉记录。')
+        terms = sorted(checks.keys() & uploaded.keys())
+        if history and not 1 <= len(terms) <= 100:
+            window.warn('原词数量不符', '需要 1–100 条已查验下拉的上传原词。')
             return
-        detail = (f'查询本机已核验的 {len(checks)} 条下拉原词近 52 周的德国站数据。'
+        detail = (f'查询本机已核验的 {len(terms)} 条上传原词近 52 周的德国站数据。'
                   if history else f'查询 {len(de_aba.SEEDS)} 个大词，每个最多 {de_aba.MAX_PAGES} 页。')
         if QMessageBox.question(dialog, '更新西柚数据', detail + '会消耗西柚额度，继续？') != QMessageBox.StandardButton.Yes:
             return
@@ -241,7 +242,7 @@ def inspect_aba(window):
             inspect_aba(window)
         if history:
             window.launch_background(de_traffic.refresh, (window.store, window.bank_settings.secret('XIYOU_MCP_URL'),
-                                     sorted(checks)), done, '查询西柚原词历史')
+                                     terms), done, '查询西柚原词历史')
         else:
             window.launch_background(repo.refresh_aba, (), done, '更新西柚 ABA 周榜')
 
@@ -316,7 +317,7 @@ def inspect_expansion(parent, window, repo, uploaded, checks):
     dialog.setWindowTitle('德国男鞋 · 西柚扩展候选池')
     dialog.resize(1040, 640)
     layout = QVBoxLayout(dialog)
-    note = QLabel('仅供审核，不参与标题生成。已排除本机男鞋词表收录的原词。'
+    note = QLabel('本页排除本机男鞋词表原词。生成时仅勾选西柚补词且通过网页下拉与商品证据核验的表外原词可入稿。'
                   '搜索建议接口和网页下拉分别记录，历史周报不参与当前榜单排名。')
     note.setWordWrap(True)
     layout.addWidget(note)

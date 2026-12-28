@@ -1,3 +1,5 @@
+> 0.10.77 德国男鞋的选词权限以当前批次为准，覆盖旧版要求。de_sources.build 只对勾选补词的批次开放西柚德国外部原词，须有精确排名或正搜索量证据、Amazon.de 网页下拉和商品事实。de_suggestions.verified 区分上传与西柚来源，pair_contract.errors 复核授权和词源。de_choice 只能返回已授权候选的排序。先去重和筛亮点，再请求模型。无可用完整稿时仅保存可溯源的 reference_only 参考稿，不能确认或导出。不得将某个用户的工作簿、查验结果、模型密钥或商品缓存打包。
+
 > 0.10.76 德国男鞋可在 app/de_dropdown.py 直接核对独立浏览器中的可见建议。不要把接口返回值写为网页证据。范本档重复使用同一原词时可在其前放有上传位置的鞋类词和独立商品属性，记录在 selected_composition.opening，search_queries 仍然只有一条。交界处不得出现连续 Herren。验证、审核、跨款分配需保留这个区分。
 
 > 0.10.75 德国男鞋改为分档出稿，覆盖下文“缺一不出稿”的规则。de_allocation.Plan 不再因首轮零组合提前失败。de_slots.attempts 和 slot_writer.compose_prepared 在本轮没有完整可用稿时依次尝试 strict、support、sample。每档都使用相同的商品事实、四词原词和下拉记录。互补档至少一段直接命中前三卖点，范本档只记录一条原词和独立的属性插槽。旧稿没有 tier 时按精准双长尾审核。确认和导出必须通过 pair_contract.errors 和 slot_writer.audit 的原档复核。

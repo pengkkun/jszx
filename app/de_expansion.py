@@ -1,4 +1,4 @@
-"""Read-only comparison of out-of-workbook queries. Never a generation source."""
+"""Read-only comparison view. Batch permissions are enforced separately in de_sources."""
 from datetime import date
 import json
 import re
@@ -140,6 +140,8 @@ def matches(facts, rows):
             continue
         partners = []
         for lead in spec['queries']:
+            if lead.get('external'):
+                continue
             if (lead['head'] == q['head'] or de_slots.repeated_terms(q, lead)
                     or len(lead['phrase']) + 1 + len(q['phrase']) > 75):
                 continue

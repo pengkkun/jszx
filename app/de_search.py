@@ -25,7 +25,11 @@ WORDS = sorted(NOUNS | MODIFIERS.keys() | {'herren'}, key=len, reverse=True)
 CATALOG_MODIFIERS = {**MODIFIERS, 'leichte': 'light', 'atmungsaktiv': 'breathable',
                      'hoch': 'high', 'gefüttert': 'lined', 'slip in': 'slip', 'slipper': 'slip',
                      'frühling': 'spring', 'herbst': 'autumn', 'winter': 'winter',
-                     'luftig': 'breathable', 'luftige': 'breathable'}
+                     'luftig': 'breathable', 'luftige': 'breathable', 'atmungsaktive': 'breathable',
+                     'zum schnüren': 'laces', 'mit schnürsenkeln': 'laces',
+                     'zum reinschlüpfen': 'slip', 'ohne schnüren': 'slip',
+                     'dicke sohle': 'chunky', 'mit flacher sohle': 'flat', 'flache sohle': 'flat',
+                     'mit profil': 'tread', 'mit elastische schnürsenkel': 'elastic_laces'}
 CATALOG_NOUNS = {**{n: ALIASES[n] for n in NOUNS}, 'trekking schuhe': 'Trekkingschuhe',
                  'lauf schuhe': 'Laufschuhe', 'laufschuhe': 'Laufschuhe',
                  'trekkingschuhe': 'Trekkingschuhe'}

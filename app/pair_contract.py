@@ -21,6 +21,8 @@ def highlight_hash(bullets):
 
 
 def errors(title, bullets, assigned, *, candidate=False):
+    if (assigned or {}).get('reference_only'):
+        return ['错误：待核词参考稿不能确认或导出，请补词后重新生成']
     title = (title or '').strip()
     text = ((bullets or [''])[0] or '').strip()
     low = highlight_min(assigned)
@@ -61,6 +63,9 @@ def errors(title, bullets, assigned, *, candidate=False):
                     or not spec.get('verified_keywords') or spec.get('locale') != 'DE'
                     or not isinstance(recorded, list) or len(recorded) != (1 if tier == 'sample' else 2)):
                 return result + ['错误：德国男鞋原词数量或组合依据不符合当前模式，请重新生成']
+            if any('external' in q for q in recorded if isinstance(q, dict)) and not (
+                    spec.get('allow_xiyou') is True and assigned.get('allow_xiyou') is True):
+                return result + ['错误：本批未授权西柚补词']
             if (recorded[0] != assigned.get('search_query')
                     or not all(verified(q) and q in spec.get('queries', ()) for q in recorded)
                     or (assigned.get('selected_composition') or {}).get('tails') != [q['phrase'] for q in recorded]):

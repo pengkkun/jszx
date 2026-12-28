@@ -37,6 +37,8 @@ class GenerateWorker(QThread):
         self.config=config;self.force=force
         self.selected_categories=list(selected_categories or [])
         self.fallback_locale=fallback_locale
+        self._category_only = selected_library_ids is None
+        self.de_external = {}
         self.selected_library_ids=list(selected_library_ids or [])
         self.use_xiyou_system=bool(use_xiyou_system)
         self.word_repo=word_repo
@@ -224,9 +226,8 @@ class GenerateWorker(QThread):
                             return '失败','没有足够的德语鞋类大词，未调用识图'
                         from . import de_suggestions, de_traffic
                         group['de_suggestions'] = de_suggestions.load(self.store)
-                        verified = de_suggestions.uploaded(scoped_bank).keys() & group['de_suggestions'].keys()
-                        if not verified:
-                            return '失败','需补词，当前上传词表没有已查验的德国站下拉长尾。未调用识图'
+                        group['allow_xiyou'] = self.use_xiyou_system
+                        group['de_external'] = self.de_external
                         group['de_traffic'] = de_traffic.load(self.store)
                         group['de_aba'] = self.de_aba
                     else:
@@ -235,7 +236,7 @@ class GenerateWorker(QThread):
                     from .keywords import normalized
                     obs, meta = observe(self.config, group, members, self.store)
                     status = '复用识图缓存' if meta['cache_hit'] else '完成识图'
-                    self.log.emit(f"{sku} {status}，同款 {meta['image_count']} 张图，本地组合标题和亮点")
+                    self.log.emit(f"{sku} {status}，同款 {meta['image_count']} 张图，准备标题和亮点候选")
                     if cat == de_shoes.CATEGORY:
                         plan = Plan.prepare(group, scoped_bank, obs, meta,
                                             lambda facts: self._review_expansion(sku, facts))
@@ -287,7 +288,7 @@ class GenerateWorker(QThread):
             hits = de_expansion.matches(facts, self._de_candidates)
             with self._allocation_lock:
                 self._de_matches[sku] = hits
-            self.log.emit(f'{sku} 西柚扩展池匹配 {len(hits)} 条，仅供审核，未参与生成')
+            self.log.emit(f'{sku} 西柚扩展池匹配 {len(hits)} 条，入稿另查本批授权、原词下拉和商品证据')
         except Exception:
             self.log.emit(f'{sku} 扩展候选比对失败，继续按上传词表生成')
 
@@ -300,7 +301,11 @@ class GenerateWorker(QThread):
                           if d['sku'] != sku and d.get('bullets')
                           and (d.get('assigned') or {}).get('selected_keyword_category') == CATEGORY}
             reserved = self._allocations(CATEGORY, sku, drafts)
-            rep = plan.compose(drafts, sku, reserved, highlights, self.backend)
+            rep = plan.compose(drafts, sku, reserved, highlights, self.backend, self.config)
+            choice = plan.facts.get('ai_choice', {})
+            if choice:
+                self.log.emit(f"{sku} " + (choice.get('warning') or
+                              f"AI 已从 {choice['count']} 条候选中选稿"))
             return self._save_pair(sku, self.families[sku], rep)
 
     def _save_pair(self, sku, members, rep):
@@ -312,6 +317,11 @@ class GenerateWorker(QThread):
         highlight=res.get('highlight','') or ''
         if old and old.get('approved'):
             return '失败','已确认短标题亮点不会被新生成结果覆盖'
+        if assigned.get('reference_only') and title.strip():
+            if old and not old['assigned'].get('reference_only'):
+                return '失败', '仅有待核词参考稿，保留原稿。' + assigned['fallback_reason']
+            self.store.save_draft(sku, title, [], assigned, pair_contract.errors(title, [], assigned), approved=False)
+            return '待核词', assigned['fallback_reason']
         if not title.strip() or not highlight.strip():
             # 模型未产出标题/亮点：不落空壳草稿，避免审核列表出现无内容条目，也不覆盖旧草稿。
             return '失败','短标题亮点未生成：模型未返回标题或亮点（云端未出稿或输出解析失败），本次未保存草稿'
@@ -363,6 +373,8 @@ class GenerateWorker(QThread):
     def _batch_bank(self):
         if (self.mode == 'short_pair' and self.selected_categories == ['DE男士运动鞋']
                 and not self.selected_library_ids):
+            if not self._category_only:
+                raise ValueError('请至少选择一份上传词表')
             # The flat keyword list drops workbook placements. Keep them even
             # when the user picked a category instead of individual files.
             self.selected_library_ids = [lib['id'] for lib in self.store.libraries()
@@ -375,7 +387,12 @@ class GenerateWorker(QThread):
             rows=apply_to_bank(self.store,rows,self.selected_categories[0])
         from .keyword_semantics import SelectionRules
         rules = SelectionRules(self.store, self.selected_library_ids or [])
-        if self.mode == 'short_pair' and self.selected_categories == ['DE男士运动鞋'] and self.word_repo:
+        board = {}
+        german = (self.mode == 'short_pair' and self.selected_categories == ['DE男士运动鞋']
+                  and self.backend != 'kimi' and SHORT_PAIR_ENGINE == 'v150')
+        if german and not self.selected_library_ids:
+            raise ValueError('缺少本批上传词表')
+        if german and self.word_repo:
             from . import de_aba, de_suggestions
             try:
                 board = self.word_repo.aba_board(de_aba.CATEGORY)
@@ -391,7 +408,17 @@ class GenerateWorker(QThread):
                 self._de_candidates = [r for r in de_expansion.candidates(
                     board, de_suggestions.uploaded(rows)) if r['query']]
             except Exception:
+                board = {}
                 self.log.emit('德国站 ABA 周榜不可用，本批按原词及商品证据选词。')
+        if german:
+            from . import de_sources
+            selected = rules.filter_bank(rows)
+            if not selected:
+                return []
+            merged, self.de_external = de_sources.build(
+                selected, self.store, board, self.word_repo, self.use_xiyou_system,
+                self.cancelled, self.log.emit)
+            return rules.filter_bank(merged)
         if not self.use_xiyou_system:
             return rules.filter_bank(rows)
         from .shared_bank import supplement
@@ -613,13 +640,17 @@ class GenerateWorker(QThread):
         # is audited and saved before its two queries can affect another SKU.
         for sku in sorted(waiting, key=lambda k: (waiting[k].pair_count, k)):
             self.resumable.wait()
-            if self.cancelled.is_set() and not self.quota_exhausted.is_set():
+            if self.cancelled.is_set():
                 yield sku, '跳过', '任务已中止'
                 continue
             with track_task(self.task_id, sku):
                 try:
                     status, detail = self._save_de_plan(sku, waiting.pop(sku))
                     status, detail = self._verified_result(sku, status, detail)
+                except AIBalanceError as exc:
+                    self.quota_exhausted.set()
+                    self.cancelled.set()
+                    status, detail = '失败', str(exc)
                 except Exception as exc:
                     status, detail = '失败', f'短标题亮点生成失败：{str(exc)[:300]}'
                     test_event('result', status=status, detail=detail)
@@ -634,7 +665,7 @@ class GenerateWorker(QThread):
             self.log.emit(f'任务 #{self.task_id}：{total} 组主体商品；选用{len(self.selected_library_ids)}份源词库；并发 {self.config.concurrency}；每组独立生成并校验（不按变体重复生成）')
             with ThreadPoolExecutor(max_workers=max(1,min(self.config.concurrency,10))) as pool:
                 for sku, status, detail in self._batch_results(pool, kw_rows):
-                    if status == '完成':
+                    if status in ('完成', '待核词'):
                         completed.add(sku)
                     if status=='失败':failed+=1
                     if status=='跳过':detail='余额不足，已跳过未开始的商品' if self.quota_exhausted.is_set() else '任务已中止'
