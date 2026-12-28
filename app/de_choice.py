@@ -22,8 +22,8 @@ def shortlist(options, has_highlight, tier):
     for rank, title, hit, keys, used in options:
         relevance = rank[0]
         # Search evidence, query reuse and, for singles, opening reuse.
-        group = ((relevance[0][:8], relevance[1]) if tier == 'sample'
-                 else relevance[0][:16])
+        protected_search = relevance[0][0]
+        group = (protected_search, relevance[1]) if tier == 'sample' else protected_search
         if protected is not None and group != protected:
             break
         if title in seen or not has_highlight(hit, used):
@@ -34,10 +34,36 @@ def shortlist(options, has_highlight, tier):
         candidates.append(dict(title=title, tails=[
             dict(phrase=q['phrase'], needs=q['profile']['needs'],
                  aba=(q.get('aba_board') or {}).get('rank'),
+                 positive_weeks=(q.get('traffic') or {}).get('positive_weeks'),
+                 prior_uses=q.get('prior_exact', 0),
                  seasonal=(q.get('season') or {}).get('median_rank')) for q in leads]))
         if len(candidates) == 12:
             break
     return candidates
+
+
+def allocation_review(options, leads, matching_highlights, context):
+    """Count distinct same-tier title sources. Check feasible replacements for sparse terms."""
+    from . import de_traffic, pair_contract
+    selected = {q['phrase'] for q in leads}
+    weak = {q['phrase'] for q in leads if de_traffic.sparse(q)}
+    combinations = set()
+    alternative = None
+    for _, title, hit, _, used in options:
+        group = (hit, hit['secondary']) if hit.get('secondary') else (hit,)
+        phrases = frozenset(q['phrase'] for q in group)
+        combinations.add(phrases)
+        if not weak or alternative or weak & phrases:
+            continue
+        if any(de_traffic.sparse(q) or not q['profile']['demand'] for q in group):
+            continue
+        if any(not pair_contract.errors(title, [text], context, candidate=True)
+               for text, _ in matching_highlights(hit, used)):
+            alternative = title
+    previous = leads[0].get('prior_partners', {}).get(leads[1]['phrase'], 0) if len(leads) == 2 else 0
+    return dict(title_sets=len(combinations), prior_pair=previous,
+                required=sorted(set.intersection(selected, *combinations)),
+                sparse=sorted(weak), stronger_option=alternative)
 
 
 def reference_options(facts):

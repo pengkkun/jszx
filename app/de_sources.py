@@ -8,6 +8,7 @@ from .keywords import make_keyword
 # Extra web probes for known structural features. No SKU, supplier text
 # or unverified model output is ever used as a search-box prefix.
 PREFIXES = {
+    'lift': ('mit erh', 'die größ'),
     'chunky': ('mit hoher s', 'mit d', 'hohe so'),
     'flat': ('flache s',), 'laces': ('mit schn', 'zum schn'),
     'slip': ('ohne schn', 'slip o'), 'zip': ('mit reiß',),

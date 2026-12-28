@@ -39,6 +39,7 @@ WORDS = {
     'casual': ('Freizeit', '', ''),
     'hiking': ('Wandern', '', ''),
     'running': ('Laufen', '', ''),
+    'lift': ('Mit Erhöhung', '', ''),
     'breathable': ('Atmungsaktiv', 'Atmungsaktive', ''),
     'canvas': ('Canvas', '', ''),
     'autumn': ('Herbst', 'Herbstliche', ''),
@@ -62,7 +63,7 @@ TITLE_FORMS = {
     'breathable': ('Atmungsaktiv',), 'light': ('Leicht',),
     'laces': ('Schnürung', 'Schnürsenkel'), 'zip': ('Reißverschluss',),
     'high': ('High-Top',), 'low': ('Low-Top',),
-    'chunky': ('Dicke Sohle',), 'flat': ('Flache Sohle',),
+    'lift': ('Mit Erhöhung',), 'chunky': ('Dicke Sohle',), 'flat': ('Flache Sohle',),
     'tread': ('Profilsohle', 'Profilierte Sohle'),
     'perforations': ('Lochmuster',), 'elastic_inserts': ('Elastische Einsätze',),
     'padded': ('Gepolsterter Schaftrand',),
@@ -290,7 +291,7 @@ NEEDS = {
     'elastic_laces': '松紧系带', 'zip': '拉链', 'light': '轻便',
     'summer': '夏季', 'autumn': '秋季', 'hiking': '徒步', 'canvas': '帆布',
     'spring': '春季', 'winter': '冬季', 'running': '跑步', 'casual': '休闲',
-    'flat': '平底', 'chunky': '厚底', 'tread': '鞋底纹路',
+    'flat': '平底', 'lift': '增高', 'chunky': '厚底', 'tread': '鞋底纹路',
     'elastic_inserts': '弹性拼接', 'lined': '内衬', 'padded': '鞋口衬垫',
     'heel_loop': '后跟拉环', 'toe_cap': '鞋头包边', 'side_panels': '侧面拼接',
     'round': '圆头', 'textile': '织物外观',
@@ -316,39 +317,36 @@ def query_profile(spec, lead):
 
 
 def search_rank(spec, first, second, repeats):
-    """Compare both complete queries before considering any trailing detail."""
+    """Keep demand and batch allocation ahead of wording within a composition tier."""
     from .de_aba import priority
-    from .de_traffic import pair_priority
-    from .de_traffic import sparse
-    if second is None:
-        return (int(first['reference']), int(bool(tail_points(spec, first))),
-                (not sparse(first), int(first['head_first'])), int(first['head'] != 'Schuhe'),
-                priority(first, None), de_season.strength(first.get('season')),
-                -repeats, pair_priority(first, None), *first['relevance'])
+    from .de_traffic import pair_priority, sparse
+    leads = [first, second] if second else [first]
+    board = priority(first, second)
+    seasonal = de_season.priority(first, second) if second else de_season.strength(first.get('season'))
+    demand = sum(q['profile']['demand'] for q in leads)
+    solid = sum(q['profile']['demand'] and not sparse(q) for q in leads)
+    usage = (-sum(q.get('prior_intent', 0) for q in leads),
+             -sum(q.get('prior_exact', 0) for q in leads))
+    if not second:
+        protected = (int(bool(tail_points(spec, first))), board, bool(seasonal), solid, demand,
+                     first['reference'], first['head_first'], first['head'] != 'Schuhe',
+                     usage, -repeats, seasonal, pair_priority(first, None))
+        return protected, first['relevance']
+
     a, b = first['profile'], second['profile']
     needs = _topics(a['needs'] + b['needs'])
-    selling = set(a['selling']) | set(b['selling'])
-    # Unobserved weeks earn no demand bonus. A form such as Low Top can
-    # nevertheless win on measured exact-query demand and visible shoe shape.
-    seasonal = de_season.priority(first, second)
-    board = priority(first, second)
-    # Keep the existing board order when there is no reliable in-season data.
-    # Otherwise protect ranked coverage and the product-specific opening,
-    # then compare seasonal ranks before current rank and year-round volume.
+    selling = _topics(tail_points(spec, first) + tail_points(spec, second))
     current = (board[0], board[2]) if seasonal else board
-    # A rarely observed term may fill the secondary slot. Do not let a
-    # generic noun start beat a consistently observed alternative of equal fit.
-    thin_lead = (sparse(first) and b['demand'] and not sparse(second)
-                 and (bool(tail_points(spec, second)) or len(_topics(b['needs'])) > 1))
-    return (len(seasonal), current, int(first['head_first'] and first['head'] != 'Schuhe'),
-            int(a['demand']) + int(b['demand']),
-            int(a['strong']) + int(b['strong']), (len(needs), not thin_lead),
-            *first['relevance'][:3],
-            -sum(q.get('prior_intent', 0) for q in (first, second)),
-            -sum(q.get('prior_exact', 0) for q in (first, second)),
-            -repeats, int(a['strong']),
-            seasonal, board, int(second['head_first']), len(selling), pair_priority(first, second),
-            *first['relevance'][3:], *second['relevance'])
+    shared = first.get('prior_partners', {}).get(second['phrase'], 0)
+    # Compare the pair as a whole before choosing its order. Swapping sides
+    # or changing the suffix does not make a repeated search pair new.
+    protected = (len(seasonal), current, solid, demand, len(selling),
+                 int(a['strong']) + int(b['strong']), -shared, usage,
+                 seasonal, board, len(needs), pair_priority(first, second),
+                 first['head_first'] and first['head'] != 'Schuhe',
+                 not sparse(first) and a['demand'], -repeats,
+                 bool(tail_points(spec, first)), *first['relevance'][:3])
+    return protected, (first['relevance'][3:], second['relevance'])
 
 
 def detail_rank(spec, first, second, keys):
@@ -529,12 +527,16 @@ def prepare(product, rows, obs):
             named['flat'] = '平底'
     if 'chunky' in features and '厚底' in name and not re.search('(?:非|不|无|并非|不是|没有)厚底', name):
         named['chunky'] = '厚底'
+    # Height gain cannot be inferred from sole thickness alone.
+    if ('chunky' in features and '增高' in name
+            and not re.search(r'(?:非|不|无|没有|不含|不带|不是|并非|不支持)\s*增高|增高(?:鞋)?垫|平底|薄底', name)):
+        named['lift'] = '增高'
     for k in named:
         features.setdefault(k, WORDS[k][0])
     facts['named_evidence'] = named
     grades = facts['head_grades']
     # Permit the generic noun only inside a complete query backed by these facts.
-    shoe_sets = [{k} for k in ('laces', 'chunky', 'flat', 'tread', 'zip', 'elastic_laces') if k in features]
+    shoe_sets = [{k} for k in ('laces', 'chunky', 'lift', 'flat', 'tread', 'zip', 'elastic_laces') if k in features]
     if 'running' in named:
         shoe_sets.append({'running'})
     if 'hiking' in named:
@@ -561,30 +563,10 @@ def prepare(product, rows, obs):
     hits = de_search.anchors(rows, facts, ref, slots=True)
     weights = {k: v['score'] for k, v in facts['attribute_grades'].items()}
     weights.update({k: max(weights.get(k, 0), v) for k, v in {
-        'canvas': 101, 'mesh': 95, 'breathable': 87, 'light': 81,
-        'summer': 74, 'casual': 56, 'hiking': 90, 'autumn': 68, 'elastic_laces': 93, 'chunky': 96,
+        'lift': 100, 'canvas': 101, 'mesh': 95, 'breathable': 87, 'light': 81,
+        'running': 70, 'summer': 74, 'casual': 56, 'hiking': 90, 'autumn': 68, 'elastic_laces': 93, 'chunky': 96,
         'flat': 80, 'spring': 68, 'winter': 68, 'lined': 92,
     }.items() if k in named})
-    if 'low' in weights:
-        weights['low'] = 32
-    if 'tread' in weights and obs['category'] != 'outdoor':
-        weights['tread'] = min(weights['tread'], 60)
-    families = {**de_shoes.FAMILY, 'canvas': 'mesh', 'casual': 'occasion', 'running': 'occasion', 'hiking': 'occasion',
-                'elastic_laces': 'laces', 'autumn': 'summer', 'spring': 'summer', 'winter': 'summer'}
-    selling, seen = [], set()
-    for k in sorted(weights, key=lambda key: -weights[key]):
-        score = weights[k]
-        info = facts['attribute_grades'].setdefault(k, {'keywords': []})
-        info.update(score=score, grade='S' if score >= 85 else 'A' if score >= 70 else 'B' if score >= 40 else 'C')
-        if k in named:
-            info['supplier'] = named[k]
-        if k not in TITLE_FORMS or families.get(k, k) in seen or len(selling) == 3:
-            continue
-        if score >= 40:
-            selling.append(k)
-            seen.add(families.get(k, k))
-    facts['selling_points'] = selling
-    required = [families.get(k, k) for k in selling[:1]]
     queries, keywords, pending = [], [], []
     uploaded = de_suggestions.uploaded(rows)
     for q in hits:
@@ -628,14 +610,6 @@ def prepare(product, rows, obs):
                 q['traffic'] = {k: v for k, v in traffic.items() if k != 'weekly'}
                 if seasons:
                     q['season'] = de_season.summarize(traffic, seasons)
-            fit = sum(3 - i for i, k in enumerate(selling) if k in q['attrs'])
-            q['relevance'] = (int(q['head_first']), int(q['head_audience']),
-                              int(h != 'Schuhe'), int(q['reference']), fit, int(grades[h]['grade'] == 'S'),
-                              int(bool(q['position'])), len(q['phrase'].split()))
-            for k in q['attrs']:
-                info = facts['attribute_grades'][k]
-                if len(info['keywords']) < 3:
-                    info['keywords'].append(dict(phrase=q['original'], sources=q['sources'][:3]))
             queries.append(q)
         elif h not in ('Schuhe', 'Trekkingschuhe'):
             if not q['attrs'] and q.get('head_audience'):
@@ -643,6 +617,46 @@ def prepare(product, rows, obs):
                                 for p in r.get('source_file_placements', ())
                                 if p.get('source') and p['source'] != 'xiyou_system']
             keywords.append(q)
+    # Credit a named fact once, just like one standalone bank match.
+    # Only fully verified queries can supply this additional evidence.
+    promoted = {}
+    for q in queries:
+        if q.get('aba_board'):
+            for k in q['attrs']:
+                if k in named and k in weights and k not in promoted:
+                    promoted[k] = q['original']
+                    weights[k] += 4
+    facts['ranked_attributes'] = promoted
+    if 'low' in weights:
+        weights['low'] = 32
+    if 'tread' in weights and obs['category'] != 'outdoor':
+        weights['tread'] = min(weights['tread'], 60)
+    families = {**de_shoes.FAMILY, 'lift': 'tread', 'canvas': 'mesh', 'casual': 'occasion', 'running': 'occasion', 'hiking': 'occasion',
+                'elastic_laces': 'laces', 'autumn': 'summer', 'spring': 'summer', 'winter': 'summer'}
+    selling, seen = [], set()
+    for k in sorted(weights, key=lambda key: -weights[key]):
+        score = weights[k]
+        info = facts['attribute_grades'].setdefault(k, {'keywords': []})
+        info.update(score=score, grade='S' if score >= 85 else 'A' if score >= 70 else 'B' if score >= 40 else 'C')
+        if k in named:
+            info['supplier'] = named[k]
+        if k not in TITLE_FORMS or families.get(k, k) in seen or len(selling) == 3:
+            continue
+        if score >= 40:
+            selling.append(k)
+            seen.add(families.get(k, k))
+    facts['selling_points'] = selling
+    required = [families.get(k, k) for k in selling[:1]]
+    for q in queries:
+        h = q['head']
+        fit = sum(3 - i for i, k in enumerate(selling) if k in q['attrs'])
+        q['relevance'] = (int(q['head_first']), int(q['head_audience']),
+                          int(h != 'Schuhe'), int(q['reference']), fit, int(grades[h]['grade'] == 'S'),
+                          int(bool(q['position'])), len(q['phrase'].split()))
+        for k in q['attrs']:
+            info = facts['attribute_grades'][k]
+            if len(info['keywords']) < 3:
+                info['keywords'].append(dict(phrase=q['original'], sources=q['sources'][:3]))
     if not any(not q.get('secondary_only') or 'slip' in q['attrs'] for q in queries):
         facts['missing_main'] = ('需查验 Amazon.de 下拉原词 ' + ' / '.join(pending[:6]) if pending
                                  else '缺少与商品证据匹配、已核验的四词以上主长尾')

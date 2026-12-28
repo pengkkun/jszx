@@ -35,7 +35,7 @@ def intent(query):
 
 
 def record_usage(facts, drafts, sku, prior_titles):
-    exact, related = Counter(), Counter()
+    exact, related, pairs = Counter(), Counter(), Counter()
     for draft in drafts:
         data = draft.get('assigned') or {}
         if (draft['sku'] == sku or data.get('selected_keyword_category') != de_shoes.CATEGORY
@@ -51,10 +51,15 @@ def record_usage(facts, drafts, sku, prior_titles):
             opening = front['text'] + ' ' + opening
         if not (de_suggestions.key(draft['title']) + ' ').startswith(de_suggestions.key(opening) + ' '):
             continue
+        if len(leads) == 2:
+            pairs[frozenset(map(intent, leads))] += 1
         for q in leads:
             exact[de_suggestions.key(q['phrase'])] += 1
             related[intent(q)] += 1
-    for q in facts['slots']['queries']:
+    queries = facts['slots']['queries']
+    for q in queries:
+        q['prior_partners'] = {other['phrase']: n for other in queries
+                               if (n := pairs[frozenset((intent(q), intent(other)))])}
         q['prior_exact'] = exact[de_suggestions.key(q['phrase'])]
         q['prior_intent'] = related[intent(q)]
 
@@ -67,6 +72,18 @@ class Plan:
     bank_count: int
     pair_count: int
     group: dict
+
+    def allocation_order(self):
+        # Give scarce pairs their first choice before singles consume them.
+        if self.pair_count:
+            return 0, self.pair_count
+        if not self.facts.get('missing_main') and not self.facts['slots'].get('type_conflict'):
+            support = dict(self.facts['slots'], tier='support')
+            pairs = {frozenset((intent(hit), intent(hit['secondary'])))
+                     for _, hit, _, _ in slot_writer.titles(support)}
+            if pairs:
+                return 1, len(pairs)
+        return 2, len(self.facts['search_anchors'])
 
     @classmethod
     def prepare(cls, group, rows, obs, meta, review=None):

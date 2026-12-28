@@ -445,6 +445,8 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
     if spec.get('dual_first'):
         if len(leads) != (1 if spec.get('tier') == 'sample' else 2):
             raise AIError('未出稿，德国男鞋缺少第二条已核实长尾')
+        from .de_choice import allocation_review
+        layout['allocation_review'] = allocation_review(options, leads, matching_highlights, contest.context)
         assigned['allow_xiyou'] = spec.get('allow_xiyou', False)
         assigned['search_queries'] = leads
         assigned['strategy'] = '双长尾'

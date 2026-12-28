@@ -673,7 +673,7 @@ class GenerateWorker(QThread):
                 self.log.emit('未能保存扩展候选比对，不影响正式出稿')
         # Allocation must not depend on network completion order. Each success
         # is audited and saved before its two queries can affect another SKU.
-        for sku in sorted(waiting, key=lambda k: (waiting[k].pair_count, k)):
+        for sku in sorted(waiting, key=lambda k: (waiting[k].allocation_order(), k)):
             self.resumable.wait()
             if self.cancelled.is_set():
                 yield sku, '跳过', '任务已中止'

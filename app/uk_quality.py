@@ -345,6 +345,19 @@ def review_lines(assigned):
             count = (assigned.get('selected_composition') or {}).get('intent_pair_count')
             if count is not None:
                 lines.append(f'首轮可用的双长尾需求组合　{count} 种，已合并同义词序和属性后缀')
+            allocation = (assigned.get('selected_composition') or {}).get('allocation_review')
+            if allocation:
+                lines.append(f"同档通过标题长度和去重的原词组合 {allocation['title_sets']} 组，调序与后缀变化不重复计数。")
+                if len(leads) == 2:
+                    lines.append(f"同一组搜索需求在其他款已用 {allocation['prior_pair']} 次。")
+                if allocation['required']:
+                    lines.append('同档所有可组标题都含有　' + ' / '.join(allocation['required']))
+                if allocation['sparse']:
+                    alt = allocation.get('stronger_option')
+                    lines.append('同档另有搜索记录更充分的完整选项　' + alt if alt else
+                                 '在本批同档候选中，未找到全部原词都有较持续搜索记录的替代稿。')
+            for k, term in assigned['fact_evidence'].get('ranked_attributes', {}).items():
+                lines.append(f"品名与周榜原词均支持 {de_slots.NEEDS.get(k,k)}　{term} · 卖点加 4 分")
             for i, lead in enumerate(leads, 1):
                 check = lead['suggestion']
                 lines.append(f"长尾 {i} 来源　" + ' / '.join(lead['sources']))

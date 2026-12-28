@@ -1,3 +1,5 @@
+> 0.10.79 德国男鞋在 de_slots.prepare 内先验证原词，再对品名和有效周榜同时命中的属性加一次 4 分。lift 需品名明示且有厚底证据，和 chunky 共用排重组。de_allocation.Plan.allocation_order 先分精准、互补，再分单词组，优先每档组合少的款式。record_usage 按两个需求的无序集合统计。de_slots.search_rank 返回优先条件与细节排序，de_choice.shortlist 按优先条件限制 AI 的可选范围。selected_composition.allocation_review 附带同档标题原词集合及低频替代核对结果，不改变批准和导出标准。
+
 > 0.10.78 德国男鞋勾选西柚补词后，GenerateWorker._expand_de_plans 在所有商品完成识图后按批查询，单款也走该流程。de_discovery 按当前商品事实查关联词，缓存按月份、大词和筛选片段隔离。de_sources.build 统一复查网页下拉、周报原词和站点，重新应用本批禁用词与商品证据，复用识图后再分配。未勾选补词不触发关联查询，不允许旧缓存授予表外词权限。关联查询仅产生线索，不要将年度数据当成周报。de_traffic.sparse 用于排序和审核提醒，不改变双长尾分档。
 
 > 0.10.77 德国男鞋的选词权限以当前批次为准，覆盖旧版要求。de_sources.build 只对勾选补词的批次开放西柚德国外部原词，须有精确排名或正搜索量证据、Amazon.de 网页下拉和商品事实。de_suggestions.verified 区分上传与西柚来源，pair_contract.errors 复核授权和词源。de_choice 只能返回已授权候选的排序。先去重和筛亮点，再请求模型。无可用完整稿时仅保存可溯源的 reference_only 参考稿，不能确认或导出。不得将某个用户的工作簿、查验结果、模型密钥或商品缓存打包。

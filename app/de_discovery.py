@@ -11,6 +11,7 @@ MAX_SEEDS = 6
 # Query fragments. Neither these fragments nor a related-search response is
 # sufficient evidence for a title. The original must pass the weekly report gate.
 FRAGMENTS = {
+    'lift': ('erhöhung', 'größer machen'),
     'chunky': ('sohle', 'chunky', 'dick'), 'flat': ('flach',), 'mesh': ('mesh',),
     'laces': ('schnürung', 'zum schnüren', 'mit schnür'), 'elastic_laces': ('elastisch',),
     'tread': ('profil',), 'padded': ('gepolstert',), 'canvas': ('canvas',),

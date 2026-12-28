@@ -30,6 +30,7 @@ CATALOG_MODIFIERS = {**MODIFIERS, 'leichte': 'light', 'atmungsaktiv': 'breathabl
                      'zum reinschlüpfen': 'slip', 'ohne schnüren': 'slip',
                      'dicke sohle': 'chunky', 'mit flacher sohle': 'flat', 'flache sohle': 'flat',
                      'mit profil': 'tread', 'mit elastische schnürsenkel': 'elastic_laces',
+                     'mit erhöhung': 'lift', 'die größer machen': 'lift',
                      'mit hoher sohle': 'chunky', 'hohe sohle': 'chunky',
                      'hoher schaft': 'high', 'mit hohem schaft': 'high',
                      'lifestyle': 'casual', 'gepolstert': 'padded', 'canvas': 'canvas',
