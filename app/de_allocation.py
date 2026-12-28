@@ -8,20 +8,23 @@ from .keywords import normalized
 
 def batch_summary(drafts, total):
     """Count exact query use separately from the displayed opening."""
-    modes, terms = Counter(), Counter()
+    modes, terms, openings = Counter(), Counter(), Counter()
     single_choice = 0
     for draft in drafts:
         data = (draft or {}).get('assigned') or {}
         modes[data.get('composition_tier', 'previous')] += 1
         anchors = (data.get('fact_evidence') or {}).get('search_anchors') or []
-        single_choice += len(anchors) == 1
-        terms.update(q['phrase'] for q in data.get('search_queries', ()))
+        single_choice += len(anchors) == 1 and not data.get('reference_only')
+        leads = data.get('search_queries', ())
+        terms.update(q['phrase'] for q in leads)
+        if leads and not (data.get('selected_composition') or {}).get('opening'):
+            openings[leads[0]['phrase']] += 1
     lines = [f"德国男鞋共 {total} 款 · 精准双长尾 {modes['strict']} · 互补双长尾 {modes['support']} · "
              f"范本单长尾 {modes['sample']} · 待核词参考稿 {modes['reference']} · 其他已确认稿 {modes['previous']} · 未完成 {total - sum(modes.values())}",
              f"出稿中仅一条合格候选的有 {single_choice} 款。实际采用原词共 {len(terms)} 条。"]
     if terms:
         word, count = terms.most_common(1)[0]
-        lines.append(f"使用最多的原词「{word}」共 {count} 款，包含原词出现在标题中段的款式。")
+        lines.append(f"使用最多的原词「{word}」共 {count} 款，其中 {openings[word]} 款以该原词开头。")
     return ' '.join(lines)
 
 

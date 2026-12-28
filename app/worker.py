@@ -43,6 +43,7 @@ class GenerateWorker(QThread):
         self.use_xiyou_system=bool(use_xiyou_system)
         self.word_repo=word_repo
         self.de_aba = {}
+        self._de_board = {}
         self._de_candidates = []
         self._de_matches = {}
         self._plan_de_batch = False
@@ -238,10 +239,10 @@ class GenerateWorker(QThread):
                     status = '复用识图缓存' if meta['cache_hit'] else '完成识图'
                     self.log.emit(f"{sku} {status}，同款 {meta['image_count']} 张图，准备标题和亮点候选")
                     if cat == de_shoes.CATEGORY:
-                        plan = Plan.prepare(group, scoped_bank, obs, meta,
-                                            lambda facts: self._review_expansion(sku, facts))
+                        review = None if self.use_xiyou_system else lambda facts: self._review_expansion(sku, facts)
+                        plan = Plan.prepare(group, scoped_bank, obs, meta, review)
                         if self._plan_de_batch:
-                            self.log.emit(f'{sku} 有 {plan.pair_count} 种精准双长尾组合，等待跨款分配')
+                            self.log.emit(f'{sku} 有 {plan.pair_count} 种初始精准双长尾组合，等待跨款分配')
                             return '待分配', plan
                         return self._save_de_plan(sku, plan)
                     with self._allocation_lock:
@@ -415,6 +416,9 @@ class GenerateWorker(QThread):
             selected = rules.filter_bank(rows)
             if not selected:
                 return []
+            if self.use_xiyou_system:
+                self._de_board = board
+                return selected
             merged, self.de_external = de_sources.build(
                 selected, self.store, board, self.word_repo, self.use_xiyou_system,
                 self.cancelled, self.log.emit)
@@ -610,9 +614,38 @@ class GenerateWorker(QThread):
                          f'请在文案审核中查看草稿与诊断；不会覆盖已人工确认的标题。')
         return '完成',f'标题 {len(title)} 字符；需人工审核；错误 0 项；提醒 {len(issues)} 项'
 
+    def _expand_de_plans(self, waiting, kw_rows):
+        from . import de_sources, de_suggestions, de_traffic
+        from .de_allocation import Plan
+        from .keyword_semantics import SelectionRules
+        from .title_cycle import category_rows
+        category = self.selected_categories[0]
+        profiles = [waiting[k].facts for k in sorted(waiting)]
+        rows, external = de_sources.build(
+            category_rows(kw_rows, category), self.store, self._de_board, self.word_repo,
+            True, self.cancelled, self.log.emit, profiles)
+        if self.cancelled.is_set():
+            return
+        rows = SelectionRules(self.store, self.selected_library_ids).filter_bank(rows)
+        evidence = dict(allow_xiyou=True, de_external=external, de_aba=self.de_aba,
+                        de_suggestions=de_suggestions.load(self.store), de_traffic=de_traffic.load(self.store))
+        for sku, old in waiting.items():
+            if self.cancelled.is_set():
+                break
+            # Reuse this SKU's image observation. Never issue a second vision request.
+            try:
+                updated = Plan.prepare(dict(old.group, **evidence), rows, old.obs, old.meta)
+            except (ValueError, KeyError, TypeError) as exc:
+                self.log.emit(f'{sku} 补词重排失败（{type(exc).__name__}），保留上传词表组合。')
+                continue
+            self._review_expansion(sku, updated.facts)
+            waiting[sku] = updated
+            extra = sum('external' in q for q in updated.facts['search_anchors'])
+            self.log.emit(f'{sku} 有 {extra} 条西柚补词符合商品证据，精准双长尾组合 {updated.pair_count} 种。')
+
     def _batch_results(self, pool, kw_rows):
         waiting = {}
-        self._plan_de_batch = (self.mode == 'short_pair' and len(self.skus) > 1
+        self._plan_de_batch = (self.mode == 'short_pair' and (len(self.skus) > 1 or self.use_xiyou_system)
                                and self.selected_categories == ['DE男士运动鞋'])
         futures = {pool.submit(self.process_one, sku, kw_rows): sku for sku in self.skus}
         try:
@@ -628,6 +661,8 @@ class GenerateWorker(QThread):
                     yield sku, status, detail
         finally:
             self._plan_de_batch = False
+        if waiting and self.use_xiyou_system and not self.cancelled.is_set():
+            self._expand_de_plans(waiting, kw_rows)
         if self.mode == 'short_pair' and self.selected_categories == ['DE男士运动鞋']:
             import json
             from . import de_expansion

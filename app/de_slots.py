@@ -38,6 +38,7 @@ WORDS = {
     'lined': ('Gefüttert', 'Gefütterte', ''),
     'casual': ('Freizeit', '', ''),
     'hiking': ('Wandern', '', ''),
+    'running': ('Laufen', '', ''),
     'breathable': ('Atmungsaktiv', 'Atmungsaktive', ''),
     'canvas': ('Canvas', '', ''),
     'autumn': ('Herbst', 'Herbstliche', ''),
@@ -48,7 +49,7 @@ WORDS = {
 # German title is only a tie-breaker among independently attested queries.
 NAMED = {
     'light': '轻便|轻盈|轻量',
-    'casual': '休闲', 'hiking': '徒步|登山', 'mesh': '网面|网布|网眼',
+    'running': '跑步鞋|跑鞋', 'casual': '休闲', 'hiking': '徒步|登山', 'mesh': '网面|网布|网眼',
     'breathable': '透气', 'canvas': '帆布', 'lined': '加绒|绒里|绒内衬',
 }
 
@@ -288,7 +289,7 @@ NEEDS = {
     'low': '低帮', 'high': '高帮', 'slip': '免系带', 'laces': '系带',
     'elastic_laces': '松紧系带', 'zip': '拉链', 'light': '轻便',
     'summer': '夏季', 'autumn': '秋季', 'hiking': '徒步', 'canvas': '帆布',
-    'spring': '春季', 'winter': '冬季',
+    'spring': '春季', 'winter': '冬季', 'running': '跑步', 'casual': '休闲',
     'flat': '平底', 'chunky': '厚底', 'tread': '鞋底纹路',
     'elastic_inserts': '弹性拼接', 'lined': '内衬', 'padded': '鞋口衬垫',
     'heel_loop': '后跟拉环', 'toe_cap': '鞋头包边', 'side_panels': '侧面拼接',
@@ -318,9 +319,10 @@ def search_rank(spec, first, second, repeats):
     """Compare both complete queries before considering any trailing detail."""
     from .de_aba import priority
     from .de_traffic import pair_priority
+    from .de_traffic import sparse
     if second is None:
         return (int(first['reference']), int(bool(tail_points(spec, first))),
-                int(first['head_first']), int(first['head'] != 'Schuhe'),
+                (not sparse(first), int(first['head_first'])), int(first['head'] != 'Schuhe'),
                 priority(first, None), de_season.strength(first.get('season')),
                 -repeats, pair_priority(first, None), *first['relevance'])
     a, b = first['profile'], second['profile']
@@ -334,9 +336,13 @@ def search_rank(spec, first, second, repeats):
     # Otherwise protect ranked coverage and the product-specific opening,
     # then compare seasonal ranks before current rank and year-round volume.
     current = (board[0], board[2]) if seasonal else board
+    # A rarely observed term may fill the secondary slot. Do not let a
+    # generic noun start beat a consistently observed alternative of equal fit.
+    thin_lead = (sparse(first) and b['demand'] and not sparse(second)
+                 and (bool(tail_points(spec, second)) or len(_topics(b['needs'])) > 1))
     return (len(seasonal), current, int(first['head_first'] and first['head'] != 'Schuhe'),
             int(a['demand']) + int(b['demand']),
-            int(a['strong']) + int(b['strong']), len(needs),
+            int(a['strong']) + int(b['strong']), (len(needs), not thin_lead),
             *first['relevance'][:3],
             -sum(q.get('prior_intent', 0) for q in (first, second)),
             -sum(q.get('prior_exact', 0) for q in (first, second)),
@@ -463,6 +469,8 @@ def named_features(name, obs):
     blocked = set(obs.get('absent', ()))
     found = de_season.evidence(name, blocked)
     for key, pattern in NAMED.items():
+        if key == 'running' and obs['category'] != 'sneaker':
+            continue
         if key in blocked or (key == 'hiking' and obs['category'] != 'outdoor'):
             continue
         if re.search(r'(?:不|非|无|没有|并非|不是|仿|不含|不带)(?:' + pattern + ')', name):
@@ -511,12 +519,13 @@ def prepare(product, rows, obs):
         named['elastic_laces'] = '松紧系带'
     # A side view alone can make a flat shoe look raised. Omit disputed
     # sole claims instead of replacing one visual inference with another.
-    if '平底' in name and '厚底' not in name and not re.search('(?:非|不|不是|并非)平底', name):
+    thin = re.search('薄底|平底', name)
+    if thin and '厚底' not in name and not re.search('(?:非|不|不是|并非)(?:平底|薄底)', name):
         if 'chunky' in features:
             features.pop('chunky')
             facts['attribute_grades'].pop('chunky', None)
-            facts['review_notes'].append('品名为平底，识图提示厚底，已排除有争议的鞋底厚度。')
-        elif 'flat' in features:
+            facts['review_notes'].append(f'品名为{thin.group()}，识图提示厚底，已排除有争议的鞋底厚度。')
+        elif 'flat' in features and thin.group() == '平底':
             named['flat'] = '平底'
     if 'chunky' in features and '厚底' in name and not re.search('(?:非|不|无|并非|不是|没有)厚底', name):
         named['chunky'] = '厚底'
@@ -526,6 +535,10 @@ def prepare(product, rows, obs):
     grades = facts['head_grades']
     # Permit the generic noun only inside a complete query backed by these facts.
     shoe_sets = [{k} for k in ('laces', 'chunky', 'flat', 'tread', 'zip', 'elastic_laces') if k in features]
+    if 'running' in named:
+        shoe_sets.append({'running'})
+    if 'hiking' in named:
+        shoe_sets.append({'hiking'})
     if 'mesh' in features:
         shoe_sets.extend([{'mesh', 'light'}, {'summer', 'breathable'}])
     if 'light' in named:
@@ -556,7 +569,7 @@ def prepare(product, rows, obs):
         weights['low'] = 32
     if 'tread' in weights and obs['category'] != 'outdoor':
         weights['tread'] = min(weights['tread'], 60)
-    families = {**de_shoes.FAMILY, 'canvas': 'mesh', 'casual': 'occasion', 'hiking': 'occasion',
+    families = {**de_shoes.FAMILY, 'canvas': 'mesh', 'casual': 'occasion', 'running': 'occasion', 'hiking': 'occasion',
                 'elastic_laces': 'laces', 'autumn': 'summer', 'spring': 'summer', 'winter': 'summer'}
     selling, seen = [], set()
     for k in sorted(weights, key=lambda key: -weights[key]):
@@ -576,6 +589,10 @@ def prepare(product, rows, obs):
     uploaded = de_suggestions.uploaded(rows)
     for q in hits:
         h = q['head']
+        # "Gepolstert" must refer to confirmed collar padding and an explicit
+        # casual style. A padded collar does not imply a cushioned sole.
+        if 'padded' in q['attrs'] and not {'casual', 'padded'} <= set(q['attrs']):
+            continue
         if h == 'Schuhe' and set(q['attrs']) not in shoe_sets:
             continue
         if precise_tail(q['phrase']):

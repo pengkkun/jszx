@@ -282,6 +282,12 @@ def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights
         assigned.update(strategy=de_slots.STRATEGIES[tier], composition_tier=tier)
         if attempt.get('closure_warning'):
             rep['result']['issues'].append(attempt['closure_warning'])
+        from .de_traffic import sparse
+        for lead in assigned.get('search_queries', ()):
+            if sparse(lead):
+                n = lead['traffic']['positive_weeks']
+                assigned['needs_human_review'] = True
+                rep['result']['issues'].append(f"请复核「{lead['phrase']}」的需求，近 52 周仅 {n} 周有正搜索量记录")
         if failures:
             assigned.update(fallback_reason=' / '.join(failures), needs_human_review=True)
             rep['result']['issues'].append('请复核二次组合 · ' + assigned['strategy'])

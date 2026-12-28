@@ -96,6 +96,13 @@ def refresh(store, url, terms):
     return result, cost
 
 
+def sparse(lead):
+    # Only compare complete, fresh series. Missing observations are not zeros.
+    row = lead.get('traffic') or {}
+    return (not lead.get('aba_board') and row.get('weeks') == 52 and not row.get('expired')
+            and row.get('positive_weeks', 0) < 3)
+
+
 def pair_priority(first, second):
     """Use both tails, without adding overlapping buyers or imputing empty weeks."""
     records = [q['traffic'] for q in (first, second)

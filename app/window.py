@@ -1305,7 +1305,7 @@ class MainWindow(QMainWindow):
                 if key == 'DE男士运动鞋' and uk_upper and not experiment:
                     sys_chk.setText('西柚补词 · 核验通过的表外原词可直接用于本批标题')
                     sys_status.setText('默认仅用勾选的上传词表。自动查德国站网页下拉，AI 按款识图、选稿，会消耗模型额度。'
-                                       '勾选补词后核对西柚德国榜单、下拉与商品证据。本机或主机可另查最多 50 条表外词的'
+                                       '勾选后按商品卖点查询西柚，核对德国站下拉与商品证据。本机或主机每批最多查询 6 页关联词及 50 条表外词的'
                                        ' 52 周数据，消耗西柚额度。局域网客户端只读已有数据。')
             except ValueError as exc:
                 sys_chk.setEnabled(False)

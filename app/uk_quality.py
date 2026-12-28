@@ -350,7 +350,10 @@ def review_lines(assigned):
                 lines.append(f"长尾 {i} 来源　" + ' / '.join(lead['sources']))
                 if lead.get('external'):
                     proof = lead['external']
-                    lines.append(f"西柚入选依据　{proof['end']} · ABA {proof['rank'] or '无'} · 周搜索量 {proof['volume'] or '无'}")
+                    if proof.get('related_seeds'):
+                        lines.append('西柚关联查询大词　' + ' / '.join(proof['related_seeds']))
+                    volume = proof['volume'] if proof['volume'] is not None else '未返回'
+                    lines.append(f"西柚入选依据　{proof['end']} · ABA {proof['rank'] or '无'} · 周搜索量 {volume}")
                 if spec.get('verified_keywords'):
                     points = ' / '.join(de_slots.tail_points(spec, lead)) or '无'
                     issue = de_slots.precision_issue(spec, lead)
@@ -371,6 +374,8 @@ def review_lines(assigned):
                     lines.append('同季周报 · ' + de_season.describe(lead.get('season')))
                 if lead.get('traffic'):
                     lines.append('原词周报 · ' + de_traffic.describe(lead['traffic']))
+                    if de_traffic.sparse(lead):
+                        lines.append(f"搜索证据较少 · 52 周中仅 {lead['traffic']['positive_weeks']} 周有正搜索量记录，未返回的周不能视作零。")
             lines.append('下拉位置仅对应此次输入，不代表搜索量。标题按关键词组合，语序评分仅用于亮点。')
             if spec.get('check_shared_words'):
                 from .de_slots import repeated_terms

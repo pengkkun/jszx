@@ -29,7 +29,11 @@ CATALOG_MODIFIERS = {**MODIFIERS, 'leichte': 'light', 'atmungsaktiv': 'breathabl
                      'zum schnüren': 'laces', 'mit schnürsenkeln': 'laces',
                      'zum reinschlüpfen': 'slip', 'ohne schnüren': 'slip',
                      'dicke sohle': 'chunky', 'mit flacher sohle': 'flat', 'flache sohle': 'flat',
-                     'mit profil': 'tread', 'mit elastische schnürsenkel': 'elastic_laces'}
+                     'mit profil': 'tread', 'mit elastische schnürsenkel': 'elastic_laces',
+                     'mit hoher sohle': 'chunky', 'hohe sohle': 'chunky',
+                     'hoher schaft': 'high', 'mit hohem schaft': 'high',
+                     'lifestyle': 'casual', 'gepolstert': 'padded', 'canvas': 'canvas',
+                     'zum wandern': 'hiking', 'für winter': 'winter', 'zum laufen': 'running'}
 CATALOG_NOUNS = {**{n: ALIASES[n] for n in NOUNS}, 'trekking schuhe': 'Trekkingschuhe',
                  'lauf schuhe': 'Laufschuhe', 'laufschuhe': 'Laufschuhe',
                  'trekkingschuhe': 'Trekkingschuhe'}

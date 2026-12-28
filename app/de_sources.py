@@ -2,21 +2,34 @@
 from datetime import date
 import json
 
-from . import de_aba, de_dropdown, de_search, de_shoes, de_suggestions, de_traffic
+from . import de_aba, de_discovery, de_dropdown, de_search, de_suggestions, de_traffic
 from .keywords import make_keyword
 
-# Only public category prefixes go to discovery. They are never title candidates.
+# Extra web probes for known structural features. No SKU, supplier text
+# or unverified model output is ever used as a search-box prefix.
 PREFIXES = {
-    'Sneaker': ('sneaker herren mit d', 'sneaker herren mesh', 'sneaker herren low',
-                'sneaker herren sommer', 'winter sneaker herren g', 'leichte sommer sneaker h'),
-    'Schuhe': ('schuhe herren mit schn', 'schuhe herren zum schn', 'schuhe herren ohne',
-               'schuhe zum reinschlüpfen h', 'leichte sommer schuhe h', 'schuhe herren flache'),
-    'Wanderschuhe': ('wanderschuhe herren mit', 'wanderschuhe herren ohne'),
-    'Turnschuhe': ('turnschuhe herren ohne', 'turnschuhe herren mit d'),
-    'Sportschuhe': ('sportschuhe herren mit d',),
-    'Freizeitschuhe': ('freizeitschuhe herren ohne',),
-    'Outdoorschuhe': ('outdoor schuhe herren ohne',),
+    'chunky': ('mit hoher s', 'mit d', 'hohe so'),
+    'flat': ('flache s',), 'laces': ('mit schn', 'zum schn'),
+    'slip': ('ohne schn', 'slip o'), 'zip': ('mit reiß',),
+    'high': ('hoher s',), 'mesh': ('mesh',), 'summer': ('sommer',),
+    'winter': ('winter',), 'hiking': ('zum w',), 'running': ('zum l',),
+    'breathable': ('atmungsaktiv',), 'lined': ('gefüttert',),
 }
+
+
+def probes(profiles):
+    from collections import Counter
+    prefixes = Counter()
+    for f in profiles:
+        for h in f['core_heads']:
+            if h not in de_discovery.HEADS:
+                continue
+            if f['category'] == 'outdoor' and h not in ('Schuhe','Wanderschuhe','Outdoorschuhe','Trekkingschuhe'):
+                continue
+            for key in f['selling_points']:
+                for fragment in PREFIXES.get(key, ()):
+                    prefixes[de_discovery.HEADS[h] + ' herren ' + fragment] += 1
+    return [p for p, _ in prefixes.most_common(18)]
 
 
 def evidence(term, row, source):
@@ -43,21 +56,23 @@ def ranked(board, traffic):
     return external
 
 
-def build(rows, store, board, repo, enabled, cancelled, log):
+def build(rows, store, board, repo, enabled, cancelled, log, profiles=()):
     uploaded = de_suggestions.uploaded(rows)
     checks = de_suggestions.load(store)
-    heads = de_shoes.source_heads(rows)
     traffic = de_traffic.load(store)
     external = ranked(board, traffic) if enabled else {}
-    terms = set(uploaded) | external.keys()
+    terms = set(external)
+    discovered = de_discovery.find(store, repo, profiles, cancelled, log) if enabled else {}
+    terms.update(discovered)
     if enabled and repo:
         try:
             terms.update(de_suggestions.key(r['phrase']) for r in repo.bank_rows(de_aba.CATEGORY))
         except Exception:
             log('西柚系统库不可用，继续核对已有周报。')
-    pending = de_dropdown.pending(terms, checks)
+    compatible = {t for t in terms if de_discovery.fit(t, profiles)}
+    pending = de_dropdown.pending(uploaded.keys() | compatible, checks)
     seen = json.loads(store.setting('de_discovery_prefix_dates', '{}'))
-    prefixes = [p for head in heads for p in PREFIXES.get(head, ())
+    prefixes = [p for p in probes(profiles)
                 if seen.get(p) != date.today().isoformat()] if enabled else []
     try:
         if pending:
@@ -81,11 +96,8 @@ def build(rows, store, board, repo, enabled, cancelled, log):
     if not enabled or cancelled.is_set():
         return rows, {}
 
-    def usable(term):
-        parsed = de_search.parse_query(term, slots=True)
-        return parsed and parsed[0] in heads and parsed[1]
-
-    other = sorted(t for t in checks.keys() - uploaded.keys() if usable(t))
+    scores = {t: de_discovery.fit(t, profiles) for t in checks.keys() - uploaded.keys()}
+    other = sorted((t for t in scores if scores[t]), key=lambda t: (-scores[t], t))
     missing = [t for t in other if t not in external and traffic.get(t, {}).get('expired', True)]
     if len(missing) > 50:
         log(f'本批最多查 50 条，另有 {len(missing)-50} 条待核对西柚周报。')
@@ -102,6 +114,8 @@ def build(rows, store, board, repo, enabled, cancelled, log):
     permitted = {t: external[t] for t in other if t in external}
     merged = list(rows)
     for term, proof in permitted.items():
+        if term in discovered:
+            proof['related_seeds'] = discovered[term]
         row = make_keyword(term, proof['source'], declared='longtail')
         row.update(kind='longtail', xiyou_system=True, product_category=de_aba.CATEGORY,
                    placements=[dict(category=de_aba.CATEGORY, major='longtail', subcategory='西柚补词')])
