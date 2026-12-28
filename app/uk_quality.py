@@ -303,6 +303,9 @@ def review_lines(assigned):
     query = assigned.get('search_query')
     if query:
         leads = assigned.get('search_queries') or [query]
+        opening = (assigned.get('selected_composition') or {}).get('opening')
+        if opening:
+            lines.append(f"开头「{opening['text']}」由词表核心词和商品属性组成，未计作长尾。来源　{opening['sources'][0]}")
         lines.append(assigned['strategy'] + '　' + ' / '.join(q['phrase'] for q in leads))
         if assigned.get('fallback_reason'):
             lines.append('回退原因　' + assigned['fallback_reason'])

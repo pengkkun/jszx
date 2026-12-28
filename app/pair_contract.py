@@ -65,6 +65,10 @@ def errors(title, bullets, assigned, *, candidate=False):
                     or not all(verified(q) and q in spec.get('queries', ()) for q in recorded)
                     or (assigned.get('selected_composition') or {}).get('tails') != [q['phrase'] for q in recorded]):
                 return result + ['错误：主副长尾与词表或下拉查验依据不一致，请重新匹配']
+            opening = (assigned.get('selected_composition') or {}).get('opening')
+            prefix = (opening['text'] + ' ' if opening else '') + ' '.join(q['phrase'] for q in recorded)
+            if (opening and tier != 'sample') or not (title + ' ').startswith(prefix + ' '):
+                return result + ['错误：标题与已核验的原词或开头不一致，请重新匹配']
             if tier == 'strict':
                 issues = [f"错误：长尾 {i}「{lead['phrase']}」{issue}，请重新匹配"
                           for i, lead in enumerate(recorded, 1)

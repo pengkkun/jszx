@@ -6,6 +6,25 @@ from . import de_shoes, de_slots, de_suggestions, slot_writer
 from .keywords import normalized
 
 
+def batch_summary(drafts, total):
+    """Count exact query use separately from the displayed opening."""
+    modes, terms = Counter(), Counter()
+    single_choice = 0
+    for draft in drafts:
+        data = (draft or {}).get('assigned') or {}
+        modes[data.get('composition_tier', 'previous')] += 1
+        anchors = (data.get('fact_evidence') or {}).get('search_anchors') or []
+        single_choice += len(anchors) == 1
+        terms.update(q['phrase'] for q in data.get('search_queries', ()))
+    lines = [f"德国男鞋共 {total} 款 · 精准双长尾 {modes['strict']} · 互补双长尾 {modes['support']} · "
+             f"范本单长尾 {modes['sample']} · 其他已确认稿 {modes['previous']} · 未完成 {total - sum(modes.values())}",
+             f"出稿中仅一条合格候选的有 {single_choice} 款。实际采用原词共 {len(terms)} 条。"]
+    if terms:
+        word, count = terms.most_common(1)[0]
+        lines.append(f"使用最多的原词「{word}」共 {count} 款，包含原词出现在标题中段的款式。")
+    return ' '.join(lines)
+
+
 def intent(query):
     # The parser already resolves noun aliases and adjective inflections.
     # Preserve distinct benefits, but ignore permutations of the same query.
@@ -24,6 +43,9 @@ def record_usage(facts, drafts, sku, prior_titles):
                                       and q.get('attrs') for q in leads):
             continue
         opening = ' '.join(q['phrase'] for q in leads)
+        front = (data.get('selected_composition') or {}).get('opening')
+        if front:
+            opening = front['text'] + ' ' + opening
         if not (de_suggestions.key(draft['title']) + ' ').startswith(de_suggestions.key(opening) + ' '):
             continue
         for q in leads:

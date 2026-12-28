@@ -8,6 +8,8 @@ REVISION = 'v150_catalog_slots_1'
 
 
 def title_heads(hit):
+    if hit.get('front'):
+        return (hit['front']['head'], hit['head'])
     return (hit['head'], hit['secondary']['head']) if 'secondary' in hit else (hit['head'],)
 
 
@@ -36,7 +38,8 @@ def claims(spec, keys, head=None):
 def titles(spec, expected=None):
     for hit in spec['queries']:
         phrase, head = hit['phrase'], hit['head']
-        if expected is not None and not expected.startswith(phrase + ' '):
+        if expected is not None and not (expected.startswith(phrase + ' ') or
+                                         (spec.get('tier') == 'sample' and ' ' + phrase + ' ' in ' ' + expected + ' ')):
             continue
         if not pair_contract.precise_tail(phrase) or head not in spec['nouns']:
             continue
@@ -157,6 +160,7 @@ def audit(title, text, facts, recorded=None):
         if recorded is not None:
             primary = dict(hit)
             second = primary.pop('secondary', None)
+            primary.pop('front', None)
             if recorded != ([primary, second] if second else [primary]):
                 continue
         for selected in product(*matches):
@@ -311,7 +315,13 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
                 from .de_slots import search_rank, detail_rank
                 if not second and spec.get('tier') != 'sample':
                     continue
-                relevance = (search_rank(spec, hit, second, repeats), detail_rank(spec, hit, second, keys))
+                front = hit.get('front')
+                details = (front['attr'], *keys) if front else keys
+                relevance = (search_rank(spec, hit, second, repeats), detail_rank(spec, hit, second, details))
+                if spec.get('tier') == 'sample':
+                    opening = normalized(front['text'] if front else hit['phrase']) + ' '
+                    reuse = sum(t.startswith(opening) for t in prior_titles)
+                    relevance = (relevance[0], -reuse, not front, relevance[1])
             else:
                 relevance = (*relevance, -repeats)
         if spec.get('locale') == 'DE' and not spec.get('selling_points'):
@@ -367,6 +377,7 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
     heads = title_heads(hit)
     hit = dict(hit)
     second = hit.pop('secondary', None)
+    front = hit.pop('front', None)
     leads = [hit, second] if second else [hit]
     notes = [dict(phrase=q.get('original', q['phrase']), operation='副长尾整条命中词库' if i else '标题开头整条命中词库',
                   sources=q['sources']) for i, q in enumerate(leads)]
@@ -384,7 +395,18 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
         from .de_slots import point_locations
         layout['point_locations'] = point_locations(spec, leads, keys, groups)
     if spec.get('locale') == 'DE':
-        layout['title_suffix'] = best.title[len(' '.join(layout['tails'])):].strip()
+        prefix = ''
+        if front:
+            layout['opening'] = front
+            prefix = front['text'] + ' '
+            notes[0]['operation'] = '标题内完整长尾命中词库'
+            notes.insert(0, dict(phrase=front['keyword'], operation='词表鞋类词＋商品属性',
+                                 sources=front['sources']))
+            layout['point_locations'][front['attr']] = '开头属性'
+            implied = spec['implicit'].get(front['head'])
+            if implied in spec['selling_points']:
+                layout['point_locations'][implied] = '开头品类词'
+        layout['title_suffix'] = best.title[len(prefix + ' '.join(layout['tails'])):].strip()
         if spec.get('verified_keywords'):
             from itertools import product as combinations_of_forms
             layout['title_attributes'] = next(list(parts) for parts in combinations_of_forms(

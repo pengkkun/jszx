@@ -1610,6 +1610,9 @@ class MainWindow(QMainWindow):
                 tier=d['assigned'].get('composition_tier')
                 expected=1 if tier=='sample' else 2
                 label=d['assigned']['strategy'] if tier else '双长尾'
+                opening=(d['assigned'].get('selected_composition') or {}).get('opening')
+                if opening:
+                    label='词表核心词＋属性　' + opening['text'] + '　/　单长尾'
                 self.title_header_label.setText('德国男鞋 · 65–75字符 · ' + (
                     label + '　' + '  /  '.join(tails) if len(tails)==len(d['assigned'].get('search_queries') or [])==expected
                     else '长尾证据不全，需重新生成'))
@@ -1665,7 +1668,7 @@ class MainWindow(QMainWindow):
                 title_count = 2
                 if (assign.get('fact_evidence') or {}).get('slots'):
                     heads = assign['core_words']
-                    title_count = len(sel.get('tails') or []) or 1
+                    title_count = (len(sel.get('tails') or []) or 1) + int(bool(sel.get('opening')))
                     texts.append('标题大词：' + ' / '.join(heads[:title_count])
                                  + f'　亮点大词（{len(heads)-title_count} 组）：' + ' / '.join(heads[title_count:]))
                     texts.append('标题属性：' + (' / '.join(sel.get('title_attributes', [])) or '无额外属性'))

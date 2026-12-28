@@ -235,7 +235,7 @@ def attribute_ranking(features, category, rows, pool):
     return dict(sorted(ranked.items(), key=lambda item: -item[1]['score']))
 
 
-def facts_for(product, rows, obs):
+def facts_for(product, rows, obs, *, min_heads=3):
     import re
 
     check_name(product)
@@ -269,8 +269,10 @@ def facts_for(product, rows, obs):
             allowed['Schnürschuhe'] = ('S', '休闲系带鞋')
         else:
             allowed['Freizeitschuhe'] = ('S', '日常休闲鞋')
-        if 'low' in tags and re.search(r'运动鞋|板鞋|sneaker', name, re.IGNORECASE):
-            allowed['Sneaker'] = ('A', '低帮休闲运动款')
+        if {'low', 'high'} & tags and re.search(r'运动鞋|板鞋|sneaker', name, re.IGNORECASE):
+            allowed['Sneaker'] = ('A', '运动鞋品名与休闲鞋帮结构相符')
+    if obs['category'] == 'sneaker' and re.search('跑步鞋|跑鞋', name):
+        allowed['Laufschuhe'] = ('A', '跑鞋品名与运动鞋型一致')
     sources = source_heads(rows)
     # The generic suffix is already covered by a compound like Halbschuhe.
     # Keep it as a fallback for small user banks, not as an extra repetition.
@@ -283,8 +285,8 @@ def facts_for(product, rows, obs):
             reason = '已有具体鞋类复合词，泛称只在词库不足时补位'
         grades[head] = {'grade': grade, 'reason': reason, 'phrase': item['phrase']}
     pool = [h for h in allowed if h in sources]
-    if len(pool) < 3:
-        raise AIError('需复核，符合当前鞋款的不同德语大词少于三个，请补充词库')
+    if len(pool) < min_heads:
+        raise AIError(f'需复核，符合当前鞋款的不同德语大词少于 {min_heads} 个，请补充词库')
     features = {k: DESCRIPTIONS[k][0] for k in DESCRIPTIONS if k in tags}
     ranked = attribute_ranking(features, obs['category'], rows, pool)
     selling = []

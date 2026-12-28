@@ -36,6 +36,7 @@ WORDS = {
     'summer': ('Sommer', 'Sommerliche', ''),
     'spring': ('Frühling', '', ''),
     'winter': ('Winter', '', ''),
+    'lined': ('Gefüttert', 'Gefütterte', ''),
     'casual': ('Freizeit', '', ''),
     'hiking': ('Wandern', '', ''),
     'breathable': ('Atmungsaktiv', 'Atmungsaktive', ''),
@@ -49,7 +50,7 @@ WORDS = {
 NAMED = {
     'light': '轻便|轻盈|轻量',
     'casual': '休闲', 'hiking': '徒步|登山', 'mesh': '网面|网布|网眼',
-    'breathable': '透气', 'canvas': '帆布',
+    'breathable': '透气', 'canvas': '帆布', 'lined': '加绒|绒里|绒内衬',
 }
 
 # Only features useful for choosing a shoe belong in the title. Decorative
@@ -65,6 +66,7 @@ TITLE_FORMS = {
     'tread': ('Profilsohle', 'Profilierte Sohle'),
     'perforations': ('Lochmuster',), 'elastic_inserts': ('Elastische Einsätze',),
     'padded': ('Gepolsterter Schaftrand',),
+    'lined': ('Gefüttert',),
     'summer': ('Sommer',), 'autumn': ('Herbst',),
     'spring': ('Frühling',), 'winter': ('Winter',),
     'hiking': ('Wandern',), 'casual': ('Freizeit',),
@@ -80,6 +82,8 @@ LONG_DETAILS = {
     'padded': 'einem gepolsterten Schaftrand', 'tongue': 'einer separaten Schuhzunge',
     'heel_panel': 'einer abgesetzten Fersenpartie', 'smooth': 'einer glatten Oberfläche',
     'textile': 'einer textilen Struktur', 'toe_cap': 'einer aufgesetzten Zehenkappe',
+    'side_panels': 'seitlichen Einsätzen', 'stitching': 'sichtbaren Nähten',
+    'grooves': 'seitlichen Rillen an der Sohle', 'eyelets': 'ringförmigen Ösen',
 }
 
 
@@ -88,7 +92,7 @@ def single_group(spec, row):
     if row['attrs']:
         return
     details = spec['extended_details']
-    if spec.get('tier') in ('support', 'sample'):
+    if spec.get('tier'):
         # When the title already covers all selling points, a single remaining
         # noun can carry three other observed details without repeating a claim.
         for attrs in combinations(details, 3):
@@ -171,6 +175,8 @@ STRATEGIES = {'strict': '精准双长尾', 'support': '互补双长尾', 'sample
 
 def compatible_pair(spec, first, second):
     """Require distinct applicable noun families and non-overlapping benefits."""
+    if first['phrase'].split()[-1].casefold() == second['phrase'].split()[0].casefold():
+        return False
     if first['head'] == second['head'] or any(h['head'] not in spec['nouns'] for h in (first, second)):
         return False
     families = []
@@ -202,10 +208,18 @@ def attempts(facts):
         yield dict(facts, slots=dict(spec, tier='support'))
     # The reference titles often use a single full opening followed by evidence.
     # Permit a wider range of confirmed details for this final pass.
-    forms = dict(spec['title_forms'])
+    forms = {}
     for key, values in spec['sample_forms'].items():
         if key in NEEDS and key not in ('casual', 'low'):
             forms.setdefault(key, values)
+    # Put additional structural features ahead of season/occasion. These
+    # can complete a short single-query title but never qualify a query.
+    for k, text in {'heel_loop': 'Fersenschlaufe', 'toe_cap': 'Zehenkappe',
+                    'side_panels': 'Seitliche Einsätze', 'round': 'Runde Schuhspitze',
+                    'textile': 'Textiloptik'}.items():
+        if k in facts['features']:
+            forms[k] = (text,)
+    forms = dict(sorted(forms.items(), key=lambda p: p[0] in ENDINGS))
     yield dict(facts, slots=dict(spec, tier='sample', title_forms=forms))
 
 
@@ -277,7 +291,9 @@ NEEDS = {
     'summer': '夏季', 'autumn': '秋季', 'hiking': '徒步', 'canvas': '帆布',
     'spring': '春季', 'winter': '冬季',
     'flat': '平底', 'chunky': '厚底', 'tread': '鞋底纹路',
-    'elastic_inserts': '弹性拼接',
+    'elastic_inserts': '弹性拼接', 'lined': '内衬', 'padded': '鞋口衬垫',
+    'heel_loop': '后跟拉环', 'toe_cap': '鞋头包边', 'side_panels': '侧面拼接',
+    'round': '圆头', 'textile': '织物外观',
 }
 
 
@@ -338,8 +354,11 @@ def detail_rank(spec, first, second, keys):
     selling = spec['selling_points']
     points = point_locations(spec, leads, keys)
     # Never let two words from the same need outscore two different needs.
-    return (tuple(int(k in points) for k in selling[:2]), len(added),
-            len(points), -len(keys))
+    # Keep form-only additions below an actual selling point or reference detail.
+    useful = [k for k in keys if k in TITLE_FORMS]
+    return (tuple(int(k in points) for k in selling[:2]), len(points),
+            sum(k in spec['sample_layout']['preferred'] for k in useful),
+            len(useful) - len(keys), len(added), -len(keys))
 
 
 def _complete(spec, hit, start, prefix):
@@ -359,16 +378,41 @@ def _complete(spec, hit, start, prefix):
                     yield title, hit, keys, start | extra
 
 
+def _alternate_openings(spec, hit, start):
+    """Move a reused single query intact behind a sourced shoe noun and one fact."""
+    if not hit.get('prior_exact') or hit.get('reference') or spec.get('type_conflict'):
+        return
+    for row in spec['keywords']:
+        head = row['head']
+        if (head == hit['head'] or not row.get('head_audience') or row['attrs']
+                or len(row['phrase'].split()) != 2 or not row.get('sources')
+                or repeated_terms(row, hit)):
+            continue
+        for attr in spec['selling_points']:
+            claims = slot_writer.claims(spec, [attr], head)
+            if not claims or claims & start or attr in ENDINGS:
+                continue
+            for part in spec['title_forms'].get(attr, ()):
+                front = dict(text=row['phrase'] + ' ' + part, keyword=row['phrase'],
+                             head=head, attr=attr, sources=row['sources'])
+                prefix = front['text'] + ' ' + hit['phrase']
+                if len(prefix) <= 75:
+                    yield from _complete(spec, dict(hit, front=front), start | claims, prefix)
+
+
 def keyword_titles(spec, hit, start):
-    if hit.get('secondary_only') or not de_suggestions.verified(hit):
+    if not de_suggestions.verified(hit):
         return
     if spec.get('tier') == 'sample':
+        if hit.get('secondary_only') and 'slip' not in hit['attrs']:
+            return
         if spec.get('type_conflict') and (hit['head'] != 'Schuhe' or set(hit['attrs']) != {'slip'}):
             return
         if hit['attrs']:
             yield from _complete(spec, hit, start, hit['phrase'])
+            yield from _alternate_openings(spec, hit, start)
         return
-    if spec.get('type_conflict'):
+    if spec.get('type_conflict') or hit.get('secondary_only'):
         return
     for other in spec['queries']:
         if not compatible_pair(spec, hit, other):
@@ -446,7 +490,7 @@ def prepare(product, rows, obs):
         # The model can tag a continuous vamp as a separate tongue. Exclude
         # lace-specific details before ranking, including on cached observations.
         obs = dict(obs, visible=[k for k in obs['visible'] if k not in ('tongue', 'eyelets')])
-    facts = de_shoes.facts_for(product, rows, obs)
+    facts = de_shoes.facts_for(product, rows, obs, min_heads=2)
     if closure_conflict:
         facts['closure_warning'] = '鞋带识别与品名或同款范本冲突，已排除系带与免系带相关词，请核图。'
         facts['review_notes'].insert(0, facts['closure_warning'])
@@ -489,6 +533,9 @@ def prepare(product, rows, obs):
         shoe_sets.append({'breathable', 'light'})
     if 'slip' in features and not {'laces', 'elastic_laces', 'zip'} & features.keys():
         shoe_sets.append({'slip'})
+        shoe_sets.extend({season, 'slip'} for season in seasons)
+    if 'winter' in seasons:
+        shoe_sets.extend({'winter', k} for k in ('lined', 'zip') if k in features)
     if shoe_sets and 'Schuhe' in grades:
         grades['Schuhe'].update(grade='B', reason='仅用于核实过的季节、透气轻便或免系带完整长尾')
         if 'Schuhe' not in facts['core_heads']:
@@ -502,7 +549,7 @@ def prepare(product, rows, obs):
     weights.update({k: max(weights.get(k, 0), v) for k, v in {
         'canvas': 101, 'mesh': 95, 'breathable': 87, 'light': 81,
         'summer': 74, 'casual': 56, 'hiking': 90, 'autumn': 68, 'elastic_laces': 93, 'chunky': 96,
-        'flat': 80, 'spring': 68, 'winter': 68,
+        'flat': 80, 'spring': 68, 'winter': 68, 'lined': 92,
     }.items() if k in named})
     if 'low' in weights:
         weights['low'] = 32
@@ -567,8 +614,12 @@ def prepare(product, rows, obs):
                     info['keywords'].append(dict(phrase=q['original'], sources=q['sources'][:3]))
             queries.append(q)
         elif h not in ('Schuhe', 'Trekkingschuhe'):
+            if not q['attrs'] and q.get('head_audience'):
+                q['sources'] = [p['source'] for r in rows if r.get('phrase') == q['original']
+                                for p in r.get('source_file_placements', ())
+                                if p.get('source') and p['source'] != 'xiyou_system']
             keywords.append(q)
-    if not any(not q.get('secondary_only') for q in queries):
+    if not any(not q.get('secondary_only') or 'slip' in q['attrs'] for q in queries):
         if pending:
             raise AIError('需查验 Amazon.de 下拉原词：' + ' / '.join(pending[:6]))
         raise AIError('需复核：没有符合商品依据的四词以上主长尾，请补充对应词库和下拉记录')
@@ -585,7 +636,7 @@ def prepare(product, rows, obs):
         extended_details={k: v for k, v in LONG_DETAILS.items() if k in features},
         title_forms=forms, sample_layout=layout, sample_forms=sample_forms, tier='strict', single_group_details=True,
         qualifiers={'Schnürschuhe': 'elastic_laces'} if 'elastic_laces' in features else {},
-        details={k: WORDS[k][0] for k in TITLE_FORMS if k in features},
+        details={k: WORDS[k][0] for k in features if k in WORDS},
         modifiers={k: [v[1]] for k, v in WORDS.items() if k in features and v[1]},
         postfix={k: 'mit ' + v[2][0].lower() + v[2][1:] if ' ' in v[2] and k != 'heel_loop'
                  else 'mit ' + v[2].replace(' An Der ', ' an der ')

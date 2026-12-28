@@ -220,7 +220,7 @@ class GenerateWorker(QThread):
                         de_shoes.check_name(group)
                         parent = next((m for m in members if m['sku'] == sku), {})
                         group['search_reference'] = (parent.get('attributes') or {}).get('原德语标题', '')
-                        if len(source_heads(scoped_bank)) < 3:
+                        if len(source_heads(scoped_bank)) < 2:
                             return '失败','没有足够的德语鞋类大词，未调用识图'
                         from . import de_suggestions, de_traffic
                         group['de_suggestions'] = de_suggestions.load(self.store)
@@ -627,18 +627,24 @@ class GenerateWorker(QThread):
 
     def run(self):
         total=len(self.skus);finished=failed=0
+        completed = set()
         reset_balance_block(self.config)  # a new user-initiated batch may follow a top-up
         try:
             kw_rows = self._batch_bank()
             self.log.emit(f'任务 #{self.task_id}：{total} 组主体商品；选用{len(self.selected_library_ids)}份源词库；并发 {self.config.concurrency}；每组独立生成并校验（不按变体重复生成）')
             with ThreadPoolExecutor(max_workers=max(1,min(self.config.concurrency,10))) as pool:
                 for sku, status, detail in self._batch_results(pool, kw_rows):
+                    if status == '完成':
+                        completed.add(sku)
                     if status=='失败':failed+=1
                     if status=='跳过':detail='余额不足，已跳过未开始的商品' if self.quota_exhausted.is_set() else '任务已中止'
                     self.store.set_item(self.task_id,sku,status,detail if status!='完成' else '')
                     finished+=1
                     self.progress.emit(finished,total,failed,f'{sku}：{detail}')
             status='余额不足已停止' if self.quota_exhausted.is_set() else ('已停止' if self.cancelled.is_set() else ('部分失败' if failed else '已完成'))
+            if self.mode == 'short_pair' and self.selected_categories == ['DE男士运动鞋']:
+                from .de_allocation import batch_summary
+                self.log.emit(batch_summary((d for d in self.store.drafts() if d['sku'] in completed), total))
             self.store.set_task_status(self.task_id,status);self.ended.emit(self.task_id,status)
         except Exception as exc:
             self.store.set_task_status(self.task_id,'异常终止')

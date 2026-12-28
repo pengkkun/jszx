@@ -204,6 +204,29 @@ def inspect_aba(window):
     expand = buttons.addButton('扩展候选池', QDialogButtonBox.ButtonRole.ActionRole)
     expand.clicked.connect(lambda: inspect_expansion(dialog, window, repo, uploaded, checks))
 
+    def verify_pending():
+        from . import de_dropdown
+        terms = de_dropdown.pending(uploaded, checks)
+        if not terms:
+            window.info('德国站下拉', '本机词表中没有可识别且待查验的四词长尾。')
+            return
+        msg = (f'将用独立浏览器在 Amazon.de 逐个输入 {len(terms)} 条待查原词的前缀，'
+               '配送地为柏林 10115。只保存完整命中项，不登录账号，不调用付费服务。继续？')
+        if QMessageBox.question(dialog, '批量查验德国站下拉', msg) != QMessageBox.StandardButton.Yes:
+            return
+        dialog.accept()
+
+        def done(records):
+            if records:
+                de_suggestions.import_records(window.store, records)
+            window.info('德国站下拉', f'本次查验 {len(terms)} 条，网页完整命中 {len(records)} 条。原词历史须另行更新。')
+            inspect_aba(window)
+
+        window.launch_background(de_dropdown.inspect, (terms,), done, '查验德国站下拉')
+
+    verify = buttons.addButton('批量查下拉', QDialogButtonBox.ButtonRole.ActionRole)
+    verify.clicked.connect(verify_pending)
+
     def update(history):
         if history and not 1 <= len(checks) <= 100:
             window.warn('原词数量不符', '需要 1–100 条本机下拉记录。')

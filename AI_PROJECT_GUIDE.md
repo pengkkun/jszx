@@ -1,3 +1,5 @@
+> 0.10.76 德国男鞋可在 app/de_dropdown.py 直接核对独立浏览器中的可见建议。不要把接口返回值写为网页证据。范本档重复使用同一原词时可在其前放有上传位置的鞋类词和独立商品属性，记录在 selected_composition.opening，search_queries 仍然只有一条。交界处不得出现连续 Herren。验证、审核、跨款分配需保留这个区分。
+
 > 0.10.75 德国男鞋改为分档出稿，覆盖下文“缺一不出稿”的规则。de_allocation.Plan 不再因首轮零组合提前失败。de_slots.attempts 和 slot_writer.compose_prepared 在本轮没有完整可用稿时依次尝试 strict、support、sample。每档都使用相同的商品事实、四词原词和下拉记录。互补档至少一段直接命中前三卖点，范本档只记录一条原词和独立的属性插槽。旧稿没有 tier 时按精准双长尾审核。确认和导出必须通过 pair_contract.errors 和 slot_writer.audit 的原档复核。
 
 > 0.10.74 德国男鞋的双长尾须经过 app/de_slots.py 的 precision_issue 和 distinct_points。两段从各自原词的 attrs 和品类隐含属性直接匹配前三卖点，不接受后补属性、亮点或 ABA 流量替代。仅有季节、轻便、透气或休闲等宽泛限定的 Schuhe 不合格。通过 app/pair_contract.py 对旧稿作相同复核。其他站点仍共用原四词长度检查。
