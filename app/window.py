@@ -1711,6 +1711,9 @@ class MainWindow(QMainWindow):
                     from .uk_quality import review_lines
                     texts.append('组合方式　'+assign['strategy'])
                     texts.extend(review_lines(assign))
+                    if assign.get('selected_keyword_category') == 'DE男士运动鞋':
+                        from . import de_sources
+                        texts.extend(de_sources.review_gaps(self.store, assign))
                 else:
                     texts.append(f"本地策略 {assign['strategy']} · {assign['score']} / 100")
                     labels = dict(facts='事实', search='搜索匹配', distinctive='核心卖点', natural='自然度',

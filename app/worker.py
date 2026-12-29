@@ -619,18 +619,34 @@ class GenerateWorker(QThread):
         return '完成',f'标题 {len(title)} 字符；需人工审核；错误 0 项；提醒 {len(issues)} 项'
 
     def _expand_de_plans(self, waiting, kw_rows):
-        from . import de_sources, de_suggestions, de_traffic
+        from . import de_slots, de_sources, de_suggestions, de_traffic
+        from .llm import AIError
         from .de_allocation import Plan
         from .keyword_semantics import SelectionRules
         from .title_cycle import category_rows
         category = self.selected_categories[0]
-        profiles = [waiting[k].facts for k in sorted(waiting)]
+        selected = category_rows(kw_rows, category)
+        rules = SelectionRules(self.store, self.selected_library_ids)
+        known, prior = de_sources.known(selected, self.store, self._de_board)
+        known = rules.filter_bank(known)
+        evidence = dict(allow_xiyou=True, de_external=prior, de_aba=self.de_aba,
+                        de_suggestions=de_suggestions.load(self.store), de_traffic=de_traffic.load(self.store))
+        profiles = []
+        for sku in sorted(waiting):
+            if self.cancelled.is_set():
+                return
+            old = waiting[sku]
+            try:
+                profiles.append(de_slots.prepare(dict(old.group, **evidence), known, old.obs))
+            except (AIError, ValueError, KeyError, TypeError) as exc:
+                self.log.emit(f'{sku} 已有补词预筛失败（{type(exc).__name__}），按上传原词查缺。')
+                profiles.append(old.facts)
         rows, external = de_sources.build(
-            category_rows(kw_rows, category), self.store, self._de_board, self.word_repo,
+            selected, self.store, self._de_board, self.word_repo,
             True, self.cancelled, self.log.emit, profiles)
         if self.cancelled.is_set():
             return
-        rows = SelectionRules(self.store, self.selected_library_ids).filter_bank(rows)
+        rows = rules.filter_bank(rows)
         evidence = dict(allow_xiyou=True, de_external=external, de_aba=self.de_aba,
                         de_suggestions=de_suggestions.load(self.store), de_traffic=de_traffic.load(self.store))
         for sku, old in waiting.items():
@@ -639,7 +655,7 @@ class GenerateWorker(QThread):
             # Reuse this SKU's image observation. Never issue a second vision request.
             try:
                 updated = Plan.prepare(dict(old.group, **evidence), rows, old.obs, old.meta)
-            except (ValueError, KeyError, TypeError) as exc:
+            except (AIError, ValueError, KeyError, TypeError) as exc:
                 self.log.emit(f'{sku} 补词重排失败（{type(exc).__name__}），保留上传词表组合。')
                 continue
             self._review_expansion(sku, updated.facts)

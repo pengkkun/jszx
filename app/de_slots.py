@@ -176,14 +176,19 @@ STRATEGIES = {'strict': '精准双长尾', 'support': '互补双长尾', 'sample
 
 
 def compatible_pair(spec, first, second):
-    """Require distinct applicable noun families and non-overlapping benefits."""
+    return (all(de_suggestions.verified(q) for q in (first, second))
+            and matching_needs(spec, first, second))
+
+
+def matching_needs(spec, first, second):
+    """Structural fit only, for ranking lookups. This never authorizes a title."""
     if first['phrase'].split()[-1].casefold() == second['phrase'].split()[0].casefold():
         return False
     if first['head'] == second['head'] or any(h['head'] not in spec['nouns'] for h in (first, second)):
         return False
     families = []
     for hit in (first, second):
-        if not de_suggestions.verified(hit) or not precise_tail(hit['phrase']):
+        if not precise_tail(hit['phrase']):
             return False
         keys = slot_writer.claims(spec, hit['attrs'], hit['head'])
         if not keys:
@@ -525,6 +530,9 @@ def named_features(name, obs):
     return found
 
 
+LOW_SHOE_DETAILS = {'laces', 'slip', 'zip', 'mesh', 'flat', 'tread', 'chunky', 'lined', 'canvas'}
+
+
 def prepare(product, rows, obs):
     name = product.get('name') or ''
     ref = product.get('search_reference') or ''
@@ -658,7 +666,8 @@ def prepare(product, rows, obs):
         if h == 'Schuhe' and set(q['attrs']) not in shoe_sets:
             continue
         if precise_tail(q['phrase']):
-            if h == 'Halbschuhe':
+            if h == 'Halbschuhe' and (conflict or 'low' not in features
+                                      or not set(q['attrs']).intersection(LOW_SHOE_DETAILS)):
                 continue
             if obs['category'] == 'outdoor' and h not in ('Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe'):
                 if h != 'Schuhe' and h not in de_search.SEASON_HEADS and not (h == 'Sneaker' and extra_style):

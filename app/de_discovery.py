@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 import json
 
-from . import de_search, de_suggestions
+from . import de_search, de_slots, de_suggestions, de_traffic
 from .pair_contract import precise_tail
 
 CACHE = 'de_shoe_related_queries_v1'
@@ -23,7 +23,8 @@ FRAGMENTS = {
     'low': ('low top',), 'casual': ('lifestyle', 'freizeit'),
 }
 HEADS = {**{h: h.lower() for h in de_search.SEASON_HEADS}, 'Schuhe': 'schuhe', 'Sneaker': 'sneaker', 'Wanderschuhe': 'wanderschuhe',
-         'Outdoorschuhe': 'outdoor schuhe', 'Trekkingschuhe': 'trekking schuhe',
+         'Outdoorschuhe': 'outdoorschuhe', 'Trekkingschuhe': 'trekkingschuhe',
+         'Halbschuhe': 'halbschuhe',
          'Laufschuhe': 'laufschuhe', 'Sportschuhe': 'sportschuhe',
          'Turnschuhe': 'turnschuhe', 'Freizeitschuhe': 'freizeitschuhe',
          'Schnürschuhe': 'schnürschuhe', 'Schlupfschuhe': 'schlupfschuhe'}
@@ -44,31 +45,44 @@ def supports_head(facts, head):
             or (head == 'Sneaker' and facts.get('reviewed_sneaker') is True))
 
 
-def requests(profiles):
+def priorities(facts):
+    """Prefer missing nouns, especially when split nouns all reuse Schuhe."""
+    anchors = facts['search_anchors']
+    spec = facts['slots']
+    solid = [q for q in anchors if not de_traffic.sparse(q)]
+    if spec['type_conflict']:
+        return {} if anchors else {'Schuhe': 1}
+    diagnosis = de_slots.pair_diagnosis(dict(spec, queries=solid))
+    if diagnosis['strict']:
+        return {}
+    weight = 1 if diagnosis['support'] else 4 if solid else 3
+    weights = {}
+    for head in facts['core_heads']:
+        if head not in HEADS or not supports_head(facts, head):
+            continue
+        # A spaced alias may share Schuhe with the other tail. Try the
+        # compound form as a new spelling, but never rewrite the original.
+        if any(q['head'] == head and HEADS[head] in q['phrase'].lower().split() for q in solid):
+            continue
+        if head == 'Schuhe' and solid and all('schuhe' in q['phrase'].lower().split() for q in solid):
+            continue
+        weights[head] = weight
+    return weights
+
+
+def requests(profiles, gaps):
     demand = Counter()
     needs = defaultdict(Counter)
-    for facts in profiles:
+    for facts, weights in zip(profiles, gaps):
         points = set(facts['selling_points'])
-        matched = {k for q in facts['search_anchors'] for k in q['attrs']}
-        for head in facts['core_heads']:
-            if head not in HEADS:
-                continue
-            if not supports_head(facts, head):
-                continue
-            weight = 1 + len(points - matched)
+        matched = {k for q in facts['search_anchors'] if not de_traffic.sparse(q) for k in q['attrs']}
+        for head, weight in weights.items():
             demand[head] += weight
-            for attr in FRAGMENTS:
+            for attr, fragments in FRAGMENTS.items():
                 if attr in facts['features']:
-                    for fragment in FRAGMENTS[attr]:
+                    for fragment in fragments:
                         needs[head][fragment] += weight if attr in points - matched else 1
-    # Reserve space for actual outdoor styles alongside more frequent sneakers.
-    order = sorted(needs, key=lambda h: (h != 'Schuhe', h not in ('Sneaker','Outdoorschuhe','Wanderschuhe'),
-                                         -demand[h], h))
-    # Keep four core searches and reserve the remaining slots for compound
-    # nouns backed by a supplier season. The six-page batch cap is unchanged.
-    seasonal = [h for h in order if h in de_search.SEASON_HEADS]
-    core = [h for h in order if h not in seasonal]
-    for head in core[:MAX_SEEDS - len(seasonal)] + seasonal:
+    for head in sorted(needs, key=lambda h: (-demand[h], h)):
         yield HEADS[head] + ' herren', sorted(w for w, _ in needs[head].most_common(30))
 
 
@@ -94,7 +108,7 @@ def fetch(url, seed, fragments, cycle):
     return sorted(terms), response.get('cost_credits')
 
 
-def find(store, repo, profiles, cancelled, log):
+def find(store, repo, profiles, gaps, cancelled, log):
     cycle = period()
     cache = json.loads(store.setting(CACHE, '{}'))
     if cache.get('cycle') != cycle:
@@ -102,25 +116,50 @@ def find(store, repo, profiles, cancelled, log):
     queries = cache['searches']
     found_by = defaultdict(list)
     online = hasattr(repo, 'related_de_terms')
-    for seed, pieces in requests(profiles):
-        if cancelled.is_set():
+    # Reuse previous pages as leads, including differently filtered pages.
+    # The current batch still rechecks the report, dropdown and product.
+    covered = defaultdict(set)
+    for key, terms in queries.items():
+        seed, *pieces = key.split('|')
+        covered[seed].update(pieces)
+        for term in terms:
+            if seed not in found_by[term]:
+                found_by[term].append(seed)
+    pending = []
+    for seed, pieces in requests(profiles, gaps):
+        missing = sorted(set(pieces) - covered[seed])
+        if missing:
+            pending.append((bool(covered[seed]), seed, missing))
+    # New nouns first. A partially covered seed needs only new filters.
+    for _, seed, pieces in sorted(pending, key=lambda x: x[0])[:MAX_SEEDS]:
+        if cancelled.is_set() or not online:
             break
         key = '|'.join([seed, *pieces])
-        if key not in queries:
-            if not online:
-                continue
-            try:
-                found, cost = repo.related_de_terms(seed, pieces, cycle)
-            except Exception:
-                log('西柚关联查询不可用，停止新增查询，继续核验已有原词。')
-                online = False
-                continue
-            queries[key] = found
-            store.save_setting(CACHE, json.dumps(cache, ensure_ascii=False))
-            log(f'西柚关联查询 {seed}，识别 {len(found)} 条四词以上原词，消耗额度 {cost}。')
+        try:
+            found, cost = repo.related_de_terms(seed, pieces, cycle)
+        except Exception:
+            log('西柚关联查询不可用，停止新增查询，继续核验已有原词。')
+            break
+        queries[key] = found
+        store.save_setting(CACHE, json.dumps(cache, ensure_ascii=False))
+        log(f'西柚关联查询 {seed}，识别 {len(found)} 条四词以上原词，消耗额度 {cost}。')
         for term in queries[key]:
-            found_by[term].append(seed)
+            if seed not in found_by[term]:
+                found_by[term].append(seed)
     return dict(found_by)
+
+
+def complements(facts, candidate):
+    spec = facts['slots']
+    if spec['type_conflict']:
+        return False
+    if facts['category'] == 'outdoor' and candidate['head'] not in (
+            'Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe'):
+        candidate = dict(candidate, secondary_only=True)
+    check = dict(spec, tier='support')
+    return any(de_slots.matching_needs(check, a, b)
+               for q in facts['search_anchors'] if not de_traffic.sparse(q)
+               for a, b in ((q, candidate), (candidate, q)) if not a.get('secondary_only'))
 
 
 def fit(term, profiles):
@@ -133,7 +172,11 @@ def fit(term, profiles):
     for facts in profiles:
         if not supports_head(facts, head) or not set(attrs) <= facts['features'].keys():
             continue
+        if head == 'Halbschuhe' and not set(attrs).intersection(de_slots.LOW_SHOE_DETAILS):
+            continue
         points = set(facts['selling_points']).intersection(attrs)
         covered = {k for q in facts['search_anchors'] for k in q['attrs']}
         score += 1 + len(points) + 3 * len(points - covered)
+        if complements(facts, dict(phrase=term, head=head, attrs=attrs)):
+            score += 20
     return score
