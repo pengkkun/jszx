@@ -244,7 +244,7 @@ class GenerateWorker(QThread):
                                 '已核实鞋型' if check['accepted'] else '未能核实鞋型')
                             self.log.emit(f"{sku} {check['reason']}，另取同款 {check['additional_images']} 张不同图片，{result}")
                         review = None if self.use_xiyou_system else lambda facts: self._review_expansion(sku, facts)
-                        plan = Plan.prepare(group, scoped_bank, obs, meta, review)
+                        plan = Plan.prepare(group, scoped_bank, obs, meta, review, config=self.config)
                         if self._plan_de_batch:
                             self.log.emit(f'{sku} 有 {plan.pair_count} 种初始精准双长尾组合，等待跨款分配')
                             return '待分配', plan

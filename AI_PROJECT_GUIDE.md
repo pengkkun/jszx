@@ -1,3 +1,5 @@
+> 0.10.84 德国男鞋通过 de_choice.buyer_order 单独排序可核实的购买需求，再组装及选稿。Plan.group 在初筛、补词和重排间传递 buyer_order。不可把模型自拟信息作为事实。新稿的 slots.lead_first 要求从完整原词开始，单长尾后段可用来自所选词表的 supplementary_core，不可把这段计入 search_queries。旧快照仍用原来的开头校验。批次统计中的独立词对指 pair_diagnosis.matched，核对范围仅限本批可用原词。
+
 > 0.10.83 德国男鞋补词先用 de_sources.known 和本批过滤规则预估缺口，de_discovery.priorities 优先查尚缺的鞋类词。月度关联查询仅复用线索，按大词和筛选片段去重。matching_needs 仅用于判断词段结构，组合和导出仍走 compatible_pair、词源授权和下拉核验。Halbschuhe 需要已确认低帮和具体结构属性。de_sources.review_gaps 从本机当前记录读取周报缺数示例，仅在开启补词的单长尾审核详情显示，不能写回草稿或开放表外词。
 
 > 0.10.82 在 uk_vision.observe 内用 inspect_structure 对同组图片单独复核穿脱或轮廓，两者使用不同提示和缓存键。de_shoes.check_silhouette 控制轮廓复核适用范围。通过复核只开放词表已有的 Sneaker 作为可用长尾鞋类，de_slots.prepare 在 title_only 中排除亮点用途。de_slots.pair_diagnosis 按无序原词对统计两个方向，配对判断共用 compatible_pair，最终仍须通过 slot_writer 与 pair_contract。双长尾的原词使用次数在需求去重、ABA 和同季比较后生效。

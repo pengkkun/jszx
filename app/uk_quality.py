@@ -295,7 +295,14 @@ def review_lines(assigned):
         views = '、'.join(str(v) for v in check.get('views', ()))
         status = f'第 {views} 张确认低帮运动鞋外形' if check.get('accepted') else '未确认运动鞋外形，保留原鞋型'
         lines.append('鞋型轮廓复核　' + status)
-    if info := (assigned.get('fact_evidence') or {}).get('pair_diagnosis'):
+    facts = assigned.get('fact_evidence') or {}
+    if (facts.get('buyer_order') or {}).get('points'):
+        from .de_slots import NEEDS
+        lines.append('配词前选出的购买需求　' + ' / '.join(
+            NEEDS.get(k, k) for k in facts['selling_points']) + '（AI 排序，同类合并）')
+    if core := (assigned.get('selected_composition') or {}).get('supplementary_core'):
+        lines.append(f"后段补充词「{core['phrase']}」来自 {core['sources'][0]}，未计作第二条长尾。")
+    if info := facts.get('pair_diagnosis'):
         if info['pairs']:
             lines.append(f"双长尾筛选　{info['terms']} 条原词共 {info['pairs']} 对，"
                          f"不同鞋类词 {info['distinct_heads']} 对，排除重复用词后 {info['independent']} 对，"
@@ -359,7 +366,8 @@ def _review_lines(assigned):
                 rank = choice.get('selected')
                 lines.append(f"AI 从 {choice['count']} 条中首选　{choice['titles'][0]}")
                 points = assigned['fact_evidence']['features']
-                lines.append('AI 推荐卖点顺序　' + ' / '.join(points.get(k, k) for k in choice['points']))
+                if not assigned['fact_evidence'].get('buyer_order'):
+                    lines.append('AI 推荐卖点顺序　' + ' / '.join(points.get(k, k) for k in choice['points']))
                 lines.append(f'采用 AI 第 {rank} 选' if rank else '经搜索排序、跨款去重和亮点校验，另选合规组合。')
             elif choice.get('warning'):
                 lines.append(choice['warning'])

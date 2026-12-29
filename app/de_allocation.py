@@ -10,18 +10,27 @@ def batch_summary(drafts, total):
     """Count exact query use separately from the displayed opening."""
     modes, terms, openings = Counter(), Counter(), Counter()
     single_choice = 0
+    inspected = eligible_pairs = used_pairs = 0
     for draft in drafts:
         data = (draft or {}).get('assigned') or {}
         modes[data.get('composition_tier', 'previous')] += 1
         anchors = (data.get('fact_evidence') or {}).get('search_anchors') or []
         single_choice += len(anchors) == 1 and not data.get('reference_only')
         leads = data.get('search_queries', ())
+        info = (data.get('fact_evidence') or {}).get('pair_diagnosis')
+        if info and data.get('composition_tier') in ('strict', 'support', 'sample'):
+            inspected += 1
+            eligible_pairs += bool(info['matched'])
+            used_pairs += len(leads) == 2
         terms.update(q['phrase'] for q in leads)
         if leads and not (data.get('selected_composition') or {}).get('opening'):
             openings[leads[0]['phrase']] += 1
     lines = [f"德国男鞋共 {total} 款 · 精准双长尾 {modes['strict']} · 互补双长尾 {modes['support']} · "
              f"范本单长尾 {modes['sample']} · 待核词参考稿 {modes['reference']} · 其他已确认稿 {modes['previous']} · 未完成 {total - sum(modes.values())}",
              f"出稿中仅一条合格候选的有 {single_choice} 款。实际采用原词共 {len(terms)} 条。"]
+    if inspected:
+        lines.append(f"已核对的 {inspected} 款完整稿中，{eligible_pairs} 款有独立词对，"
+                     f"{used_pairs} 款采用双长尾。另有 {inspected - eligible_pairs} 款在核验词中找不到独立词对。")
     if terms:
         word, count = terms.most_common(1)[0]
         lines.append(f"使用最多的原词「{word}」共 {count} 款，其中 {openings[word]} 款以该原词开头。")
@@ -86,8 +95,8 @@ class Plan:
         return 2, len(self.facts['search_anchors'])
 
     @classmethod
-    def prepare(cls, group, rows, obs, meta, review=None):
-        facts = de_slots.prepare(group, rows, obs)
+    def prepare(cls, group, rows, obs, meta, review=None, config=None):
+        facts = de_slots.prepare(group, rows, obs, config=config)
         check = meta.get('shoe_review')
         if check:
             second = check.get('second', {})
@@ -105,7 +114,8 @@ class Plan:
         pairs = {frozenset((intent(hit), intent(hit['secondary'])))
                  for _, hit, _, _ in slot_writer.titles(spec)}
         return cls(facts, obs, meta, len(rows), len(pairs),
-                   {k:group.get(k, '') for k in ('name', 'search_reference')})
+                   dict(name=group.get('name', ''), search_reference=group.get('search_reference', ''),
+                        buyer_order=facts.get('buyer_order', {})))
 
     def compose(self, drafts, sku, reserved, highlights, backend, config=None):
         def vote(tier, candidates):

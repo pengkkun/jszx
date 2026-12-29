@@ -72,6 +72,13 @@ def errors(title, bullets, assigned, *, candidate=False):
                 return result + ['错误：主副长尾与词表或下拉查验依据不一致，请重新匹配']
             opening = (assigned.get('selected_composition') or {}).get('opening')
             prefix = (opening['text'] + ' ' if opening else '') + ' '.join(q['phrase'] for q in recorded)
+            core = (assigned.get('selected_composition') or {}).get('supplementary_core')
+            if spec.get('lead_first'):
+                if opening or (core is not None and (tier != 'sample' or not isinstance(core, dict)
+                        or core not in spec['keywords'] or not core.get('sources'))):
+                    return result + ['错误：德国男鞋须以核验原词开头，补充词须来自本批上传词表']
+                if core:
+                    prefix += ' ' + core['phrase']
             if (opening and tier != 'sample') or not (title + ' ').startswith(prefix + ' '):
                 return result + ['错误：标题与已核验的原词或开头不一致，请重新匹配']
             if tier == 'strict':
@@ -83,7 +90,8 @@ def errors(title, bullets, assigned, *, candidate=False):
                 if not de_slots.distinct_points(spec, *recorded):
                     return result + ['错误：两条长尾未分别命中不同的核心购买需求，请重新匹配']
         if assigned.get('writer_rule_version') == slot_writer.REVISION:
-            result.extend(slot_writer.audit(title, text, facts, recorded))
+            recorded_core = (assigned.get('selected_composition') or {}).get('supplementary_core')
+            result.extend(slot_writer.audit(title, text, facts, recorded, recorded_core))
         if assigned.get('writer_rule_version') == de_shoes.REVISION:
             result.extend(de_shoes.audit(title, text, facts))
         if assigned.get('writer_rule_version') == uk_upper.REVISION:

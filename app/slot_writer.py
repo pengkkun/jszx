@@ -8,6 +8,8 @@ REVISION = 'v150_catalog_slots_1'
 
 
 def title_heads(hit):
+    if hit.get('complement'):
+        return (hit['head'], hit['complement']['head'])
     if hit.get('front'):
         return (hit['front']['head'], hit['head'])
     return (hit['head'], hit['secondary']['head']) if 'secondary' in hit else (hit['head'],)
@@ -132,7 +134,7 @@ def menu(spec):
     return groups
 
 
-def audit(title, text, facts, recorded=None):
+def audit(title, text, facts, recorded=None, recorded_core=None):
     """Rebuild valid slots on edit/export, including the boundaries of the original query."""
     spec = facts.get('slots')
     if not spec:
@@ -161,6 +163,8 @@ def audit(title, text, facts, recorded=None):
             primary = dict(hit)
             second = primary.pop('secondary', None)
             primary.pop('front', None)
+            if primary.pop('complement', None) != recorded_core:
+                continue
             if recorded != ([primary, second] if second else [primary]):
                 continue
         for selected in product(*matches):
@@ -328,7 +332,20 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
                 if spec.get('tier') == 'sample':
                     opening = normalized(front['text'] if front else hit['phrase']) + ' '
                     reuse = sum(t.startswith(opening) for t in prior_titles)
-                    relevance = (search, -reuse, not front, relevance[-1])
+                    if spec.get('lead_first'):
+                        core = hit.get('complement')
+                        extra = [*core['attrs']] if core else []
+                        if core and (implicit := spec['implicit'].get(core['head'])):
+                            extra.append(implicit)
+                        coverage = detail_rank(spec, hit, None, [*extra, *keys])
+                        # Keep complete top needs ahead of a decorative suffix.
+                        useful = sum(k not in ('round', 'toe_cap', 'side_panels', 'heel_loop', 'textile')
+                                     for k in keys)
+                        fit = (coverage[:2], useful - len(keys), bool(core),
+                               bool(core and core['attrs']), bool(core and core['reference']))
+                        relevance = (search, fit, coverage)
+                    else:
+                        relevance = (search, -reuse, not front, relevance[-1])
             else:
                 relevance = (*relevance, -repeats)
         if spec.get('locale') == 'DE' and not spec.get('selling_points'):
@@ -399,6 +416,7 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
     hit = dict(hit)
     second = hit.pop('secondary', None)
     front = hit.pop('front', None)
+    core = hit.pop('complement', None)
     leads = [hit, second] if second else [hit]
     notes = [dict(phrase=q.get('original', q['phrase']), operation='副长尾整条命中词库' if i else '标题开头整条命中词库',
                   sources=q['sources']) for i, q in enumerate(leads)]
@@ -427,7 +445,16 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
             implied = spec['implicit'].get(front['head'])
             if implied in spec['selling_points']:
                 layout['point_locations'][implied] = '开头品类词'
-        layout['title_suffix'] = best.title[len(prefix + ' '.join(layout['tails'])):].strip()
+        opening = prefix + ' '.join(layout['tails'])
+        if core:
+            layout['supplementary_core'] = core
+            opening += ' ' + core['phrase']
+            notes.insert(1, dict(phrase=core['original'], operation='上传词表补充词，未计作长尾',
+                                 sources=core['sources']))
+            for k in [*core['attrs'], spec['implicit'].get(core['head'])]:
+                if k in spec['selling_points']:
+                    layout['point_locations'][k] = '补充词'
+        layout['title_suffix'] = best.title[len(opening):].strip()
         if spec.get('verified_keywords'):
             from itertools import product as combinations_of_forms
             layout['title_attributes'] = next(list(parts) for parts in combinations_of_forms(

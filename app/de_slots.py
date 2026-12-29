@@ -392,9 +392,10 @@ def search_rank(spec, first, second, repeats):
                  # For equivalent needs, protect rank and seasonal evidence
                  # before rotating the spelling of a frequently used query.
                  board, seasonal, usage[1], len(needs), pair_priority(first, second),
+                 not sparse(first) and a['demand'],
                  first['head_first'] and first['head'] != 'Schuhe',
-                 not sparse(first) and a['demand'], -repeats,
-                 bool(tail_points(spec, first)), *first['relevance'][:3])
+                 bool(tail_points(spec, first)), -repeats,
+                 *first['relevance'][:3])
     return protected, (first['relevance'][3:], second['relevance'])
 
 
@@ -427,6 +428,10 @@ def _complete(spec, hit, start, prefix):
             for parts in product(*(spec['title_forms'][k] for k in keys)):
                 title = ' '.join([prefix, *parts])
                 if 65 <= len(title) <= 75:
+                    if spec.get('lead_first'):
+                        words = [w for w in normalized(title).split() if w != 'herren']
+                        if len(set(words)) != len(words):
+                            continue
                     yield title, hit, keys, start | extra
 
 
@@ -452,6 +457,33 @@ def _alternate_openings(spec, hit, start):
                     yield from _complete(spec, dict(hit, front=front), start | claims, prefix)
 
 
+def secondary_core(spec, hit, start):
+    """A short workbook phrase is a product slot only, never a second tail."""
+    if spec.get('type_conflict'):
+        return
+    for row in spec['keywords']:
+        h = row['head']
+        if (h == hit['head'] or not row.get('head_audience') or not row.get('sources')
+                or len(row['phrase'].split()) not in (2, 3) or repeated_terms(hit, row)
+                or row['phrase'].split()[0].lower() == hit['phrase'].split()[-1].lower()):
+            continue
+        if hit.get('secondary_only') and h not in ('Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe'):
+            continue
+        attrs = row['attrs']
+        used = slot_writer.claims(spec, attrs, h)
+        if used is None or used & start:
+            continue
+        prefix = hit['phrase'] + ' ' + row['phrase']
+        if len(prefix) > 75:
+            continue
+        for title, lead, keys, taken in _complete(spec, dict(hit, complement=row), start | used, prefix):
+            # No generic noun for length alone. The slot must carry a
+            # different benefit, directly or through a verified attribute.
+            if not used and not any(k in spec['selling_points'] for k in keys):
+                continue
+            yield title, lead, keys, taken
+
+
 def keyword_titles(spec, hit, start):
     if not de_suggestions.verified(hit):
         return
@@ -465,7 +497,10 @@ def keyword_titles(spec, hit, start):
             return
         if hit['attrs']:
             yield from _complete(spec, hit, start, hit['phrase'])
-            yield from _alternate_openings(spec, hit, start)
+            if spec.get('lead_first'):
+                yield from secondary_core(spec, hit, start)
+            else:
+                yield from _alternate_openings(spec, hit, start)
         return
     if spec.get('type_conflict') or hit.get('secondary_only'):
         return
@@ -533,7 +568,7 @@ def named_features(name, obs):
 LOW_SHOE_DETAILS = {'laces', 'slip', 'zip', 'mesh', 'flat', 'tread', 'chunky', 'lined', 'canvas'}
 
 
-def prepare(product, rows, obs):
+def prepare(product, rows, obs, *, config=None):
     name = product.get('name') or ''
     ref = product.get('search_reference') or ''
     no_laces = re.search('无鞋带|免系带|无系带|一脚蹬|一脚登', name)
@@ -701,7 +736,7 @@ def prepare(product, rows, obs):
                     q['season'] = de_season.summarize(traffic, seasons)
             queries.append(q)
         elif h not in ('Schuhe', 'Trekkingschuhe') or (neutral and h == 'Schuhe' and not q['attrs']):
-            if not q['attrs'] and (q.get('head_audience') or (neutral and h == 'Schuhe')):
+            if q.get('head_audience') or (neutral and h == 'Schuhe'):
                 q['sources'] = [p['source'] for r in rows if r.get('phrase') == q['original']
                                 for p in r.get('source_file_placements', ())
                                 if p.get('source') and p['source'] != 'xiyou_system']
@@ -734,6 +769,39 @@ def prepare(product, rows, obs):
         if score >= 40:
             selling.append(k)
             seen.add(families.get(k, k))
+    # Rank only factual needs. A repeat pass with the expanded bank must
+    # never ask the model to change its answer to fit the new vocabulary.
+    eligible = {}
+    seen.clear()
+    for k in sorted(weights, key=weights.get, reverse=True):
+        if k not in TITLE_FORMS or k not in features or weights[k] < 40:
+            continue
+        family = families.get(k, k)
+        if family in seen:
+            continue
+        seen.add(family)
+        eligible[k] = dict(need=NEEDS[k], source='品名' if k in named else '图片')
+    buyer = product.get('buyer_order')
+    if buyer is None and config:
+        from .de_choice import buyer_order
+        buyer = buyer_order(config, facts['category'], eligible)
+    if buyer:
+        facts['buyer_order'] = buyer
+        if buyer.get('warning'):
+            facts['review_notes'].append(buyer['warning'])
+        if buyer.get('points'):
+            selected, seen = [], set()
+            for k in [*buyer['points'], *selling, *sorted(eligible, key=weights.get, reverse=True)]:
+                family = families.get(k, k)
+                topic = _topics([NEEDS[k]]) if k in eligible else set()
+                if not topic or family in seen or seen & topic:
+                    continue
+                selected.append(k)
+                seen.update({family, *topic})
+                if len(selected) == 3:
+                    break
+            if selected:
+                selling = selected
     facts['selling_points'] = selling
     required = [families.get(k, k) for k in selling[:1]]
     for q in queries:
@@ -772,9 +840,13 @@ def prepare(product, rows, obs):
         postfix={k: 'mit ' + v[2][0].lower() + v[2][1:] if ' ' in v[2] and k != 'heel_loop'
                  else 'mit ' + v[2].replace(' An Der ', ' an der ')
                  for k, v in WORDS.items() if k in features and v[2]},
-        queries=queries, keywords=keywords, weights=weights, required=required,
+        queries=queries, keywords=keywords, weights=weights, required=required, lead_first=True,
         title_only=['Schuhe', 'Trekkingschuhe', *de_search.SEASON_HEADS],
         check_shared_words=True, selling_points=selling)
+    if 'hiking' in named:
+        # A verified hiking noun already expresses the activity, including
+        # inside a short supplementary slot. Do not append Wandern again.
+        facts['slots']['implicit'] = dict(de_shoes.IMPLIED, Wanderschuhe='hiking', Trekkingschuhe='hiking')
     if extra_style:
         facts['slots']['title_only'].append('Sneaker')
     if bands:
