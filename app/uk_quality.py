@@ -291,6 +291,17 @@ def explanation(review):
 
 def review_lines(assigned):
     lines = _review_lines(assigned)
+    if check := assigned.get('silhouette_review'):
+        views = '、'.join(str(v) for v in check.get('views', ()))
+        status = f'第 {views} 张确认低帮运动鞋外形' if check.get('accepted') else '未确认运动鞋外形，保留原鞋型'
+        lines.append('鞋型轮廓复核　' + status)
+    if info := (assigned.get('fact_evidence') or {}).get('pair_diagnosis'):
+        if info['pairs']:
+            lines.append(f"双长尾筛选　{info['terms']} 条原词共 {info['pairs']} 对，"
+                         f"不同鞋类词 {info['distinct_heads']} 对，排除重复用词后 {info['independent']} 对，"
+                         f"通过需求检查 {info['matched']} 对。调换主副只计一次。")
+        if assigned.get('composition_tier') in ('sample', 'reference'):
+            lines.append('双长尾缺口　' + info['reason'])
     if check := assigned.get('bands_review'):
         views = '、'.join(str(v) for v in check.get('views', ()))
         status = f'第 {views} 张确认固定横带，仅保留套脚说法' if check.get('accepted') else '未确认固定横带，保留穿脱冲突限制'

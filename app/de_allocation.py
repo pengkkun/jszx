@@ -99,6 +99,7 @@ class Plan:
         if review is not None:
             review(facts)
         spec = facts['slots']
+        facts['pair_diagnosis'] = de_slots.pair_diagnosis(spec)
         # Count actual title options, not the number of tail permutations,
         # suffix spellings, colours, sizes or images of this parent.
         pairs = {frozenset((intent(hit), intent(hit['secondary'])))

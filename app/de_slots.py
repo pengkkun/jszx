@@ -200,6 +200,46 @@ def compatible_pair(spec, first, second):
             and distinct_points(spec, first, second))
 
 
+def pair_diagnosis(spec):
+    """Explain what survives each unordered pair check, counting two orders once."""
+    queries = spec['queries']
+    heads = sorted({q['head'] for q in queries})
+    counts = dict(terms=len(queries), heads=heads, pairs=0, distinct_heads=0,
+                  independent=0, matched=0, strict=0, support=0, repeated=[])
+    if spec.get('type_conflict'):
+        return dict(counts, reason='鞋型待核对，只允许中性单长尾')
+    if len(queries) < 2:
+        return dict(counts, reason='可用原词不足两条')
+    levels = [dict(spec, tier=tier) for tier in ('strict', 'support')]
+    collisions = set()
+    for a, b in combinations(queries, 2):
+        counts['pairs'] += 1
+        if a['head'] == b['head']:
+            continue
+        counts['distinct_heads'] += 1
+        repeated = repeated_terms(a, b)
+        if repeated:
+            collisions.update(repeated)
+            continue
+        counts['independent'] += 1
+        for check in levels:
+            if any(not first.get('secondary_only') and compatible_pair(check, first, second)
+                   for first, second in ((a, b), (b, a))):
+                counts[check['tier']] += 1
+                counts['matched'] += 1
+                break
+    counts['repeated'] = sorted(collisions)
+    if not counts['distinct_heads']:
+        reason = '全部原词都使用 ' + heads[0] + '，缺少另一鞋类词'
+    elif not counts['independent']:
+        reason = '不同鞋类的原词仍重复用词，涉及 ' + ' / '.join(counts['repeated'])
+    elif not counts['matched']:
+        reason = '没有同时满足主副位置、独立需求和核心卖点的组合'
+    else:
+        reason = '有独立的原词组合，仍须核对标题长度、亮点与跨款去重'
+    return dict(counts, reason=reason)
+
+
 def attempts(facts):
     """Retry only composition. Never change product facts, source queries or vision usage."""
     spec = facts['slots']
@@ -239,7 +279,8 @@ def rejection_reason(spec, had_pair_title):
         missing = '、'.join(NEEDS.get(k, k) for k in spec['selling_points'] if NEEDS.get(k, k) not in covered)
         return (f'需补词，{len(hits)} 条通过精准度检查的长尾都使用 {hits[0]["head"]}，缺另一品类词的四词长尾'
                 + (f'。尚未覆盖的卖点为{missing}' if missing else ''))
-    if not any(compatible_pair(spec, a, b) for a, b in combinations(hits, 2)):
+    if not any(not first.get('secondary_only') and compatible_pair(spec, first, second)
+               for a, b in combinations(hits, 2) for first, second in ((a, b), (b, a))):
         repeated = sorted({w for a, b in combinations(hits, 2) if a['head'] != b['head']
                            for w in repeated_terms(a, b)})
         return f'需补词，{len(hits)} 条候选无法独立配对，存在重复用词或卖点' + ('（' + ' / '.join(repeated) + '）' if repeated else '')
@@ -342,8 +383,10 @@ def search_rank(spec, first, second, repeats):
     # Compare the pair as a whole before choosing its order. Swapping sides
     # or changing the suffix does not make a repeated search pair new.
     protected = (len(seasonal), current, solid, demand, len(selling),
-                 int(a['strong']) + int(b['strong']), -shared, usage,
-                 seasonal, board, len(needs), pair_priority(first, second),
+                 int(a['strong']) + int(b['strong']), -shared, usage[0],
+                 # For equivalent needs, protect rank and seasonal evidence
+                 # before rotating the spelling of a frequently used query.
+                 board, seasonal, usage[1], len(needs), pair_priority(first, second),
                  first['head_first'] and first['head'] != 'Schuhe',
                  not sparse(first) and a['demand'], -repeats,
                  bool(tail_points(spec, first)), *first['relevance'][:3])
@@ -408,7 +451,7 @@ def keyword_titles(spec, hit, start):
     if not de_suggestions.verified(hit):
         return
     if spec.get('tier') == 'sample':
-        if hit.get('secondary_only') and 'slip' not in hit['attrs']:
+        if hit.get('secondary_only') and (hit['head'] == 'Sneaker' or 'slip' not in hit['attrs']):
             return
         if spec.get('neutral'):
             if hit['head'] != 'Schuhe' or not tail_points(spec, hit):
@@ -506,6 +549,10 @@ def prepare(product, rows, obs):
         # lace-specific details before ranking, including on cached observations.
         obs = dict(obs, visible=[k for k in obs['visible'] if k not in ('tongue', 'eyelets')])
     facts = de_shoes.facts_for(product, rows, obs, min_heads=2)
+    extra_style = bool(obs.get('silhouette_review', {}).get('accepted') and 'Sneaker' in facts['core_heads'])
+    if extra_style:
+        facts['reviewed_sneaker'] = True
+        facts['review_notes'].insert(0, '低帮运动鞋外形已独立复核，仅增加 Sneaker 长尾，不推断跑步等专项用途。')
     if bands:
         facts['review_notes'].insert(0, '品名明确一脚蹬，穿脱复核确认固定横带。只使用套脚描述，不承诺无鞋带。')
     if closure_conflict:
@@ -598,6 +645,8 @@ def prepare(product, rows, obs):
     uploaded = de_suggestions.uploaded(rows)
     for q in hits:
         h = q['head']
+        if extra_style and h == 'Sneaker' and not precise_tail(q['phrase']):
+            continue
         if bands and re.search(r'\bohne\b|schnürsenkellos', q['phrase'], re.I):
             continue
         if h in de_search.SEASON_HEADS and (not precise_tail(q['phrase']) or len(q['attrs']) < 2):
@@ -612,7 +661,7 @@ def prepare(product, rows, obs):
             if h == 'Halbschuhe':
                 continue
             if obs['category'] == 'outdoor' and h not in ('Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe'):
-                if h != 'Schuhe' and h not in de_search.SEASON_HEADS:
+                if h != 'Schuhe' and h not in de_search.SEASON_HEADS and not (h == 'Sneaker' and extra_style):
                     continue
                 q['secondary_only'] = True
             if {'luftig', 'luftige'} & set(normalized(q['phrase']).split()) and 'mesh' not in features:
@@ -688,7 +737,8 @@ def prepare(product, rows, obs):
             info = facts['attribute_grades'][k]
             if len(info['keywords']) < 3:
                 info['keywords'].append(dict(phrase=q['original'], sources=q['sources'][:3]))
-    if not any(not q.get('secondary_only') or 'slip' in q['attrs'] for q in queries):
+    if not any(not q.get('secondary_only') or (q['head'] != 'Sneaker' and 'slip' in q['attrs'])
+               for q in queries):
         facts['missing_main'] = ('需查验 Amazon.de 下拉原词 ' + ' / '.join(pending[:6]) if pending
                                  else '缺少与商品证据匹配、已核验的四词以上主长尾')
     facts['pending_suggestions'] = pending
@@ -714,7 +764,10 @@ def prepare(product, rows, obs):
                  else 'mit ' + v[2].replace(' An Der ', ' an der ')
                  for k, v in WORDS.items() if k in features and v[2]},
         queries=queries, keywords=keywords, weights=weights, required=required,
-        title_only=['Schuhe', 'Trekkingschuhe', *de_search.SEASON_HEADS], check_shared_words=True, selling_points=selling)
+        title_only=['Schuhe', 'Trekkingschuhe', *de_search.SEASON_HEADS],
+        check_shared_words=True, selling_points=selling)
+    if extra_style:
+        facts['slots']['title_only'].append('Sneaker')
     if bands:
         facts['features']['slip'] = 'Schlupfeinstieg'
         facts['slots']['details']['slip'] = 'Zum Reinschlüpfen'

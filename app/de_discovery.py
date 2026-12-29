@@ -35,6 +35,15 @@ def period():
     return dict(cycle='monthly', startDate=start.isoformat(), endDate=end.isoformat())
 
 
+def supports_head(facts, head):
+    if head not in facts['core_heads']:
+        return False
+    if facts['category'] != 'outdoor':
+        return True
+    return (head in ('Schuhe', 'Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe', *de_search.SEASON_HEADS)
+            or (head == 'Sneaker' and facts.get('reviewed_sneaker') is True))
+
+
 def requests(profiles):
     demand = Counter()
     needs = defaultdict(Counter)
@@ -44,7 +53,7 @@ def requests(profiles):
         for head in facts['core_heads']:
             if head not in HEADS:
                 continue
-            if facts['category'] == 'outdoor' and head not in ('Schuhe', 'Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe', *de_search.SEASON_HEADS):
+            if not supports_head(facts, head):
                 continue
             weight = 1 + len(points - matched)
             demand[head] += weight
@@ -122,9 +131,7 @@ def fit(term, profiles):
     head, attrs = parsed
     score = 0
     for facts in profiles:
-        if head not in facts['core_heads'] or not set(attrs) <= facts['features'].keys():
-            continue
-        if facts['category'] == 'outdoor' and head not in ('Schuhe', 'Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe', *de_search.SEASON_HEADS):
+        if not supports_head(facts, head) or not set(attrs) <= facts['features'].keys():
             continue
         points = set(facts['selling_points']).intersection(attrs)
         covered = {k for q in facts['search_anchors'] for k in q['attrs']}

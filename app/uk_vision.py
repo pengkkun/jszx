@@ -109,8 +109,29 @@ def observe(cfg, product, members, store):
                 store.cache_stage(key, label, obs)
         return obs, cached
 
-    review = {}
-    bands = {}
+    def inspect_structure(system, stage_name, prefix, interpret):
+        # No supplier name, reference title, search terms or prior label.
+        identity = [system, product['sku'], model, urlsplit(cfg.base_url).hostname,
+                    selection['representative_sku'], used,
+                    [sha256(p['image_url']['url'].encode()).hexdigest() for p in photos]]
+        key = prefix + sha256(json.dumps(identity, default=str).encode()).hexdigest()
+        saved = store.cached_stage(key)
+        if saved:
+            return saved, True
+        try:
+            with stage(stage_name):
+                raw = engine.chat(cfg, [dict(role='system', content=system),
+                                       dict(role='user', content=photos)], model=model,
+                                  max_tokens=420, json_mode=True, max_attempts=1)
+            result = interpret(extract_json(raw), len(photos))
+            store.cache_stage(key, stage_name, result)
+            return result, False
+        except AIBalanceError:
+            raise
+        except (AIError, ValueError):
+            return dict(accepted=False, evidence='复核无有效响应'), False
+
+    review, bands, shape = {}, {}, {}
     with collect() as usage:
         obs, cached = classify(photos, used, system, label)
         reason = de_shoes.review_reason(product, obs) if shoes else ''
@@ -138,32 +159,22 @@ def observe(cfg, product, members, store):
                     if result:
                         obs = result
                         review['accepted'] = True
-        elif shoes and len(photos) >= 2 and de_shoes.check_bands(product, obs):
-            # Check the same views without exposing the name or old title. Only
-            # the fastener assessment can change, never the shoe classification.
-            stage_name = '德国男鞋穿脱复核'
-            identity = [de_shoes.BANDS_PROMPT, product['sku'], model, urlsplit(cfg.base_url).hostname,
-                        selection['representative_sku'], used,
-                        [sha256(p['image_url']['url'].encode()).hexdigest() for p in photos]]
-            key = 'de-bands-' + sha256(json.dumps(identity, default=str).encode()).hexdigest()
-            bands = store.cached_stage(key)
-            if not bands:
-                cached = False
-                try:
-                    with stage(stage_name):
-                        raw = engine.chat(cfg, [dict(role='system', content=de_shoes.BANDS_PROMPT),
-                                               dict(role='user', content=photos)], model=model,
-                                          max_tokens=420, json_mode=True, max_attempts=1)
-                    bands = de_shoes.bands_observation(extract_json(raw), len(photos))
-                    store.cache_stage(key, stage_name, bands)
-                except AIBalanceError:
-                    raise
-                except (AIError, ValueError):
-                    bands = dict(accepted=False, evidence='穿脱复核无有效响应')
-            if bands['accepted']:
-                obs = dict(obs, fixed_bands=bands)
+        elif shoes and len(photos) >= 2:
+            if de_shoes.check_bands(product, obs):
+                bands, hit = inspect_structure(de_shoes.BANDS_PROMPT, '德国男鞋穿脱复核',
+                                               'de-bands-', de_shoes.bands_observation)
+                cached = cached and hit
+                if bands['accepted']:
+                    obs = dict(obs, fixed_bands=bands)
+            if de_shoes.check_silhouette(product, obs):
+                shape, hit = inspect_structure(de_shoes.SILHOUETTE_PROMPT, '德国男鞋轮廓复核',
+                                               'de-shape-', de_shoes.silhouette_observation)
+                cached = cached and hit
+                if shape['accepted']:
+                    obs = dict(obs, silhouette_review=shape)
     return obs, dict(image_count=len(photos), failed_image_count=len(failed),
                      image_sku=selection['representative_sku'], vision_model=model,
                      cache_hit=cached, usage=summarize(usage),
+                     **({'silhouette_review': shape} if shape else {}),
                      **({'bands_review': bands} if bands else {}),
                      **({'shoe_review': review} if review else {}))
