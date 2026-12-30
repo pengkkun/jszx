@@ -296,6 +296,19 @@ def review_lines(assigned):
         status = f'第 {views} 张确认低帮运动鞋外形' if check.get('accepted') else '未确认运动鞋外形，保留原鞋型'
         lines.append('鞋型轮廓复核　' + status)
     facts = assigned.get('fact_evidence') or {}
+    if plan := (assigned.get('selected_composition') or {}).get('highlight_plan'):
+        label = '原稿亮点（已手改，以下为原选稿依据）' if assigned.get('highlight_edited') else '亮点新增需求'
+        lines.append(f'标题与亮点联合选稿 · {label}　' + (' / '.join(plan['needs']) or '其他已核实细节'))
+        if plan['phrase']:
+            q = next((q for q in facts['slots']['queries'] if q['phrase'] == plan['phrase']), None)
+            if q:
+                check = q['suggestion']
+                lines.append(f"亮点保留完整原词「{plan['phrase']}」 · " + ' / '.join(q['sources'][:2]))
+                lines.append(f"Amazon.de {check['observed']} {check['delivery']} · 输入「{check['prefix']}」第 {check['rank']} 条")
+        elif plan['source']:
+            lines.append(f"亮点采用词表基础短语「{plan['source']}」加商品属性，未计作核验长尾。")
+        else:
+            lines.append('亮点采用商品属性和品类词，未计作核验长尾。')
     if scores := facts.get('need_scores'):
         from .de_slots import NEEDS
         lines.append('购买需求评分　商品 35（含 AI 判断 10） / 西柚排名与搜索量 25 / 下拉 15 / 精准度 15 / 范本 10')

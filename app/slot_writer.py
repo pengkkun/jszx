@@ -154,6 +154,9 @@ def audit(title, text, facts, recorded=None, recorded_core=None):
     pool = menu(spec)
     matches = [[r for h in spec['nouns'] for r in pool.get((h, i == 0), ()) if r[0] == part]
                for i, part in enumerate(parts)]
+    if spec.get('joint_highlight') and len(parts) == 1:
+        from .de_highlights import expanded
+        matches[0].extend(group[0] for _, group in expanded(spec, (), set(), text))
     if not all(matches):
         return ['错误：亮点不符合已核实的属性和关键词插槽']
     for candidate, hit, _, taken in titles(spec, title):
@@ -376,7 +379,12 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
         heads = title_heads(hit)
         state = frozenset(heads), frozenset(used)
         if state not in memo:
-            memo[state] = list(highlights(spec, pool, heads, used, prior_highlights, combos))
+            legacy = highlights(spec, pool, heads, used, prior_highlights, combos)
+            if spec.get('joint_highlight'):
+                from .de_highlights import choose
+                memo[state] = choose(spec, heads, used, prior_highlights, combos, legacy)
+            else:
+                memo[state] = list(legacy)
         return memo[state]
 
     options.sort(key=lambda x: x[0], reverse=True)
@@ -451,6 +459,9 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
                            exact=whole, source_kind=kind))
     layout = dict(tails=[q['phrase'] for q in leads], title_attributes=[spec['details'][k] for k in keys],
                   cycle_groups=cycles)
+    if spec.get('joint_highlight'):
+        from .de_highlights import explain
+        layout['highlight_plan'] = explain(spec, groups)
     if spec.get('selling_points'):
         from .de_slots import point_locations
         layout['point_locations'] = point_locations(spec, leads, keys, groups)

@@ -1941,8 +1941,9 @@ class MainWindow(QMainWindow):
         if pair_contract.is_pair(assigned):
             low = pair_contract.highlight_min(assigned)
             hl = ' '.join(self.highlight_edit.toPlainText().split())
-            errs = pair_contract.errors(title, [hl], assigned)
             saved = hl == (draft.get('bullets') or [''])[0]
+            preview = assigned if saved else dict(assigned, highlight_edited=True)
+            errs = pair_contract.errors(title, [hl], preview)
             self.source_check_label.setText('来源/事实：'+('有记录' if assigned.get('source_notes')
                                                       and not assigned.get('manually_edited') else '待核对'))
             self.length_check_label.setText(f'标题 {len(title)} 字符 · 亮点 {len(hl)} 字符（要求 65–75 / {low}–125）')

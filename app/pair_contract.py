@@ -74,6 +74,18 @@ def errors(title, bullets, assigned, *, candidate=False):
                     or (tier == 'short' and not de_slots.compatible_pair(spec, *recorded))
                     or (tier != 'short' and any(not precise_tail(q['phrase']) for q in recorded))):
                 return result + ['错误：主长尾至少四词，三词原词仅可用于独立的短副长尾']
+            if spec.get('joint_highlight'):
+                plan = (assigned.get('selected_composition') or {}).get('highlight_plan') or {}
+                if not plan or (not assigned.get('highlight_edited') and plan.get('text') != text):
+                    return result + ['错误：亮点与联合选稿记录不符，请重新核对']
+                if spec.get('allow_xiyou') and assigned.get('allow_xiyou') is not True:
+                    return result + ['错误：亮点补词授权与本批设置不一致']
+                if plan.get('phrase') and not assigned.get('highlight_edited'):
+                    anchor = next((q for q in spec['queries'] if q['phrase'] == plan['phrase']), None)
+                    if not verified(anchor) or not (text + ' ').startswith(plan['phrase'] + ' '):
+                        return result + ['错误：亮点原词与已核实来源不一致']
+                    if 'external' in anchor and not (spec.get('allow_xiyou') and assigned.get('allow_xiyou')):
+                        return result + ['错误：本批未授权西柚亮点补词']
             opening = (assigned.get('selected_composition') or {}).get('opening')
             prefix = (opening['text'] + ' ' if opening else '') + ' '.join(q['phrase'] for q in recorded)
             core = (assigned.get('selected_composition') or {}).get('supplementary_core')

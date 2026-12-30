@@ -31,8 +31,24 @@ def _berlin(page):
         reject.click(timeout=5000)
     if '10115' in page.locator('#glow-ingress-block').inner_text(timeout=12000):
         return
-    page.locator('#nav-global-location-popover-link').click(timeout=10000)
-    page.locator('#GLUXZipUpdateInput').fill('10115', timeout=15000)
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+    postcode = page.locator('#GLUXZipUpdateInput')
+    for attempt in range(2):
+        page.locator('#nav-global-location-popover-link').click(timeout=10000)
+        try:
+            postcode.wait_for(state='visible', timeout=12000)
+            break
+        except BrowserTimeout:
+            if attempt:
+                raise
+            # The header may be visible before the location picker has loaded.
+            page.reload(wait_until='domcontentloaded', timeout=25000)
+            page.wait_for_timeout(3500)
+            if reject.is_visible():
+                reject.click(timeout=5000)
+            if '10115' in page.locator('#glow-ingress-block').inner_text(timeout=12000):
+                return
+    postcode.fill('10115', timeout=15000)
     page.locator('#GLUXZipUpdate').click(timeout=7000)
     page.locator('#GLUXZipUpdateInput').wait_for(state='hidden', timeout=15000)
     confirm = page.locator('#GLUXConfirmClose:visible, .a-popover [name="glowDoneButton"]:visible')

@@ -1,3 +1,5 @@
+> 0.10.90 德国男鞋新快照含 joint_highlight。de_highlights.choose 为每个标题状态分配一条亮点，de_choice.shortlist 将整套候选交给模型。ai_choice.pairs 记录模型推荐，selected_composition.highlight_plan 记录采用的亮点及来源。扩写只使用同款属性，由 slot_writer.audit 同源重建。亮点的完整查询、两词词表基础短语和属性组合须区分展示，不计入标题双长尾数。旧快照和英国类目继续走原分支。
+
 > 0.10.89 德国男鞋在 slot_writer._compose 选稿前调用 de_competition.replacements。Plan.reports 保留当批可用的周报，仅在内存用于同周比较。胜出的三词组合仍属 short，slots.comparison 保存换词证据。de_slots.keyword_titles 也在复核和导出时限制主副原词与后段必留属性。补位三词、旧稿和英国类目不需要比较记录。
 
 > 0.10.88 de_dropdown._berlin 适配德国站购物入口、两种拒绝可选 Cookie 按钮和新版 glowDoneButton。不要将页面默认城市视作邮编核验。提交后及每次采集前以可见配送地 10115 为准。此版不改变德国男鞋四级组稿顺序。

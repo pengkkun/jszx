@@ -913,7 +913,7 @@ def prepare(product, rows, obs, *, config=None):
         allow_xiyou=bool(product.get('allow_xiyou')),
         low_detail='low' in selling and not conflict and 'high' not in features,
         nouns={h: h for h in facts['core_heads']}, implicit=de_shoes.IMPLIED,
-        families=families, locale='DE', verified_keywords=True, dual_first=True, type_conflict=conflict, neutral=neutral,
+        families=families, locale='DE', verified_keywords=True, dual_first=True, joint_highlight=True, type_conflict=conflict, neutral=neutral,
         extended_details={k: v for k, v in LONG_DETAILS.items() if k in features},
         title_forms=forms, sample_layout=layout, sample_forms=sample_forms, tier='strict', single_group_details=True,
         qualifiers={'Schnürschuhe': 'elastic_laces'} if 'elastic_laces' in features else {},
