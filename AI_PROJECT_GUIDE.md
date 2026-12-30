@@ -1,3 +1,5 @@
+> 0.10.88 de_dropdown._berlin 适配德国站购物入口、两种拒绝可选 Cookie 按钮和新版 glowDoneButton。不要将页面默认城市视作邮编核验。提交后及每次采集前以可见配送地 10115 为准。此版不改变德国男鞋四级组稿顺序。
+
 > 0.10.87 德国男鞋按 strict、support、short、sample 依次组稿。short 只放宽第二段的长度，仍须通过 de_search.short_tail、词源、下拉、独立意图和商品依据检查。主长尾继续由 pair_contract.precise_tail 限制为四词以上，英国规则不变。de_slots.rank_needs 按 35/25/15/15/10 评分，保留 AI 的 buyer_order 和每个需求的 need_scores。补词后使用同一批商品事实与 AI 判断重新评分。旧草稿没有评分时仍按快照审核。
 
 > 0.10.86 德国男鞋用 de_competitors 按源文件内容摘要保存 ASIN 单元格。仅在启用西柚补词且本批有缺口时，经 ManagedWordRepository 获取同类商品的德国站自然流量词。只允许 de_sources.build 把这些原词送入现有下拉和周报校验。competitors 仅供审核，不替代 uploaded_sources、external 或商品证据。反查结果按七天周期缓存，所选 ASIN 列表不变时轮换下一批。不得将竞品标题解析成商品属性。

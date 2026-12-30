@@ -18,14 +18,24 @@ def _location(page):
 def _berlin(page):
     page.goto('https://www.amazon.de/', wait_until='domcontentloaded', timeout=30000)
     page.wait_for_timeout(3500)
-    reject = page.locator('#sp-cc-rejectall')
+    # The German storefront can show a shopping welcome page before the
+    # location picker. Follow its visible action, then verify the postcode
+    # exactly as on a direct visit. Never count the welcome page as a hit.
+    shopping = page.get_by_role('button', name='Weiter shoppen', exact=True)
+    if shopping.is_visible():
+        shopping.click(timeout=8000)
+        page.wait_for_load_state('domcontentloaded', timeout=20000)
+        page.wait_for_timeout(3500)
+    reject = page.locator('#sp-cc-rejectall:visible, #sp-cc-rejectall-link:visible').first
     if reject.is_visible():
         reject.click(timeout=5000)
-    page.locator('#nav-global-location-popover-link').click(timeout=8000)
-    page.locator('#GLUXZipUpdateInput').fill('10115', timeout=12000)
+    if '10115' in page.locator('#glow-ingress-block').inner_text(timeout=12000):
+        return
+    page.locator('#nav-global-location-popover-link').click(timeout=10000)
+    page.locator('#GLUXZipUpdateInput').fill('10115', timeout=15000)
     page.locator('#GLUXZipUpdate').click(timeout=7000)
-    page.wait_for_timeout(2000)
-    confirm = page.locator('#GLUXConfirmClose:visible')
+    page.locator('#GLUXZipUpdateInput').wait_for(state='hidden', timeout=15000)
+    confirm = page.locator('#GLUXConfirmClose:visible, .a-popover [name="glowDoneButton"]:visible')
     if confirm.count():
         confirm.first.click(timeout=9000)
     page.wait_for_timeout(5500)
