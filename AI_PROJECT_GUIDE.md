@@ -1,3 +1,5 @@
+> 0.10.89 德国男鞋在 slot_writer._compose 选稿前调用 de_competition.replacements。Plan.reports 保留当批可用的周报，仅在内存用于同周比较。胜出的三词组合仍属 short，slots.comparison 保存换词证据。de_slots.keyword_titles 也在复核和导出时限制主副原词与后段必留属性。补位三词、旧稿和英国类目不需要比较记录。
+
 > 0.10.88 de_dropdown._berlin 适配德国站购物入口、两种拒绝可选 Cookie 按钮和新版 glowDoneButton。不要将页面默认城市视作邮编核验。提交后及每次采集前以可见配送地 10115 为准。此版不改变德国男鞋四级组稿顺序。
 
 > 0.10.87 德国男鞋按 strict、support、short、sample 依次组稿。short 只放宽第二段的长度，仍须通过 de_search.short_tail、词源、下拉、独立意图和商品依据检查。主长尾继续由 pair_contract.precise_tail 限制为四词以上，英国规则不变。de_slots.rank_needs 按 35/25/15/15/10 评分，保留 AI 的 buyer_order 和每个需求的 need_scores。补词后使用同一批商品事实与 AI 判断重新评分。旧草稿没有评分时仍按快照审核。

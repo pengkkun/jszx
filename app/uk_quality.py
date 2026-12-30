@@ -308,6 +308,15 @@ def review_lines(assigned):
         from .de_slots import NEEDS
         lines.append('配词前选出的购买需求　' + ' / '.join(
             NEEDS.get(k, k) for k in facts['selling_points']) + '（AI 排序，同类合并）')
+    if match := (facts.get('slots') or {}).get('comparison'):
+        from .de_slots import NEEDS
+        lines.append(f"副长尾比较　德国站周报共同覆盖 {match['weeks']} 周，周末日期 {match['start']} 至 {match['end']}")
+        for field, term in (('before', 'previous'), ('after', 'replacement')):
+            data = match[field]
+            lines.append(f"「{match[term]}」有数值 {data['observed']} 周，正搜索量 {data['positive']} 周，"
+                         f"已记录搜索量合计 {data['total']}，缺失周不按零计算。")
+        if match['retain']:
+            lines.append('换词后须在标题后段保留　' + ' / '.join(NEEDS[k] for k in match['retain']))
     if core := (assigned.get('selected_composition') or {}).get('supplementary_core'):
         lines.append(f"后段补充词「{core['phrase']}」来自 {core['sources'][0]}，未计作第二条长尾。")
     if info := facts.get('pair_diagnosis'):

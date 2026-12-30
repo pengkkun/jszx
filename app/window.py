@@ -324,7 +324,7 @@ class MainWindow(QMainWindow):
         self.keyword_table.setColumnWidth(3,100);self.keyword_table.setColumnWidth(4,215)
         split.addWidget(self.keyword_table);split.setStretchFactor(1,4)
         outer.addWidget(split)
-        tip=QLabel('词库四级树：服装大类 → 商品子类 → 原始Excel文件 → 核心词／属性词／长尾词／其他。德国男鞋依次尝试精准双长尾、互补双长尾、三词副长尾和范本单长尾＋属性。')
+        tip=QLabel('词库四级树：服装大类 → 商品子类 → 原始Excel文件 → 核心词／属性词／长尾词／其他。德国男鞋优先双长尾，具体且搜索记录更强的三词副长尾可参与比较，缺词时按范本补属性。')
         tip.setObjectName('muted');tip.setWordWrap(True);outer.addWidget(tip)
 
     def build_jobs(self):
@@ -1305,7 +1305,7 @@ class MainWindow(QMainWindow):
                 if key == 'DE男士运动鞋' and uk_upper and not experiment:
                     sys_chk.setText('西柚补词 · 核验通过的表外原词可直接用于本批标题')
                     sys_status.setText('默认仅用勾选的上传词表。自动查德国站网页下拉。每款先看最多 3 张图，鞋型存疑时最多另看同一变体的 3 张新图，一脚蹬与系带冲突时可复核原图一次，低帮套脚鞋还可独立复核一次运动鞋外形。识图、复核和选稿会消耗模型额度。'
-                                       '主词至少四词，两条四词原词无法配对时可用已核验的三词副长尾。勾选后按商品卖点查询西柚。本机或主机每批最多查 10 个表内 ASIN 资料、3 页同类竞品、16 页自然流量词、6 页关联词及 50 条原词的'
+                                       '主长尾至少四词。三词副长尾可凭更强搜索记录参与选稿，也可在缺词时补位。勾选后按商品卖点查询西柚。本机或主机每批最多查 10 个表内 ASIN 资料、3 页同类竞品、16 页自然流量词、6 页关联词及 50 条原词的'
                                        ' 52 周数据，消耗西柚额度。局域网客户端只读已有数据。')
             except ValueError as exc:
                 sys_chk.setEnabled(False)

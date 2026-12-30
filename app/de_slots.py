@@ -582,14 +582,21 @@ def keyword_titles(spec, hit, start):
         return
     if spec.get('type_conflict'):
         return
+    comparison = spec.get('comparison')
+    if comparison and hit['phrase'] != comparison['primary']:
+        return
     for other in spec['queries']:
+        if comparison and other['phrase'] != comparison['replacement']:
+            continue
         if not compatible_pair(spec, hit, other):
             continue
         prefix = hit['phrase'] + ' ' + other['phrase']
         if len(prefix) > 75:
             continue
         occupied = start | slot_writer.claims(spec, other['attrs'], other['head'])
-        yield from _complete(spec, dict(hit, secondary=other), occupied, prefix)
+        for row in _complete(spec, dict(hit, secondary=other), occupied, prefix):
+            if not comparison or set(comparison['retain']).issubset(row[2]):
+                yield row
 
 
 def title_forms(spec, hit, start):

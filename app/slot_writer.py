@@ -269,7 +269,7 @@ def compose(product, rows, obs, meta, reserved, prior_highlights, backend, facts
                             reserved, prior_highlights, backend, facts)
 
 
-def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts, vote=None):
+def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts, vote=None, reports=None):
     if facts['slots'].get('tier') != 'strict':
         return _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts)
     from . import de_slots
@@ -278,13 +278,17 @@ def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights
         spec = attempt['slots']
         tier = spec['tier']
         try:
-            rep = _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, attempt, vote)
+            rep = _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, attempt, vote, reports)
         except NoCombination as exc:
             failures[tier] = de_slots.STRATEGIES[tier] + ' · ' + str(exc)
             continue
         assigned = rep['assigned']
         if failures.pop(tier, None):
             attempt['review_notes'].append('保留两条完整原词，调整有商品依据的属性后通过标题和亮点检查。')
+        if comparison := assigned['fact_evidence']['slots'].get('comparison'):
+            tier = 'short'
+            failures['comparison'] = (f"保留主长尾，三词副长尾「{comparison['replacement']}」在同期"
+                                      f"有更多正搜索量周数和已记录搜索量，替换「{comparison['previous']}」")
         assigned.update(strategy=de_slots.STRATEGIES[tier], composition_tier=tier)
         if attempt.get('closure_warning'):
             rep['result']['issues'].append(attempt['closure_warning'])
@@ -305,7 +309,7 @@ class NoCombination(AIError):
     """Only an exhausted candidate set permits a retry at a lower tier."""
 
 
-def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts, vote=None):
+def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts, vote=None, reports=None):
     spec = facts['slots']
     if not spec['queries']:
         raise AIError('需复核：没有符合商品依据的四词以上原长尾，请补充对应词库')
@@ -376,6 +380,15 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
         return memo[state]
 
     options.sort(key=lambda x: x[0], reverse=True)
+    if reports and spec.get('dual_first'):
+        from .de_competition import replacements
+        for challenger in replacements(spec, options, matching_highlights, reports):
+            try:
+                return _compose(category, bank_count, obs, meta, reserved, prior_highlights,
+                                backend, dict(facts, slots=challenger), vote)
+            except NoCombination:
+                # The replacement must fit a complete title and highlight.
+                continue
     picks = {}
     if vote and spec.get('dual_first'):
         from .de_choice import shortlist

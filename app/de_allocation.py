@@ -81,6 +81,7 @@ class Plan:
     bank_count: int
     pair_count: int
     group: dict
+    reports: dict = None
 
     def allocation_order(self):
         # Give scarce pairs their first choice before singles consume them.
@@ -115,9 +116,13 @@ class Plan:
         # suffix spellings, colours, sizes or images of this parent.
         pairs = {frozenset((intent(hit), intent(hit['secondary'])))
                  for _, hit, _, _ in slot_writer.titles(spec)}
+        # Keep only the series usable by this SKU until allocation finishes.
+        available = group.get('de_traffic') or {}
+        reports = {term: available[term] for q in spec['queries']
+                   if (term := de_suggestions.key(q['original'])) in available}
         return cls(facts, obs, meta, len(rows), len(pairs),
                    dict(name=group.get('name', ''), search_reference=group.get('search_reference', ''),
-                        buyer_order=facts.get('buyer_order', {})))
+                        buyer_order=facts.get('buyer_order', {})), reports)
 
     def compose(self, drafts, sku, reserved, highlights, backend, config=None):
         def vote(tier, candidates):
@@ -130,7 +135,7 @@ class Plan:
             return self.reference(self.facts['missing_main'], backend, vote)
         try:
             rep = slot_writer.compose_prepared(de_shoes.CATEGORY, self.bank_count, self.obs,
-                                               self.meta, reserved, highlights, backend, self.facts, vote=vote)
+                                               self.meta, reserved, highlights, backend, self.facts, vote=vote, reports=self.reports)
         except slot_writer.NoCombination as exc:
             return self.reference(str(exc), backend, vote)
         if self.facts.get('ai_choice'):
