@@ -251,13 +251,29 @@ def attempts(facts):
     yield facts
     if spec.get('tier') != 'strict':
         return
+    # Keep the original tail(s) and their direct matches intact. A named
+    # season may supply missing length even when outside the top three.
+    extra = {k: v for k, v in spec['sample_forms'].items()
+             if k in facts.get('named_evidence', {}) and k not in spec['title_forms']
+             and k not in ('casual', 'low')}
+    expanded = dict(spec, title_forms={k: v for k, v in spec['sample_forms'].items()
+                                       if k in spec['title_forms'] or k in extra})
+    for key, sources in spec.get('short_attributes', {}).items():
+        if key in expanded['title_forms']:
+            expanded['title_forms'][key] = tuple(dict.fromkeys(
+                [*expanded['title_forms'][key], *sources]))
     if not spec.get('type_conflict'):
+        retry = expanded['title_forms'] != spec['title_forms']
+        if retry:
+            yield dict(facts, slots=expanded)
         yield dict(facts, slots=dict(spec, tier='support'))
+        if retry:
+            yield dict(facts, slots=dict(expanded, tier='support'))
     # The reference titles often use a single full opening followed by evidence.
     # Permit a wider range of confirmed details for this final pass.
     forms = {}
     for key, values in spec['sample_forms'].items():
-        if key in NEEDS and key not in ('casual', 'low'):
+        if key in NEEDS and key != 'casual' and (key != 'low' or spec.get('low_detail')):
             forms.setdefault(key, values)
     # Put additional structural features ahead of season/occasion. These
     # can complete a short single-query title but never qualify a query.
@@ -374,29 +390,26 @@ def search_rank(spec, first, second, repeats):
     solid = sum(q['profile']['demand'] and not sparse(q) for q in leads)
     usage = (-sum(q.get('prior_intent', 0) for q in leads),
              -sum(q.get('prior_exact', 0) for q in leads))
+    # Conditions for comparing openings are kept separate from tie-breaks.
+    # Opening usage is not the same as using the phrase anywhere in a title.
     if not second:
-        protected = (int(bool(tail_points(spec, first))), board, bool(seasonal), solid, demand,
-                     first['reference'], first['head_first'], first['head'] != 'Schuhe',
-                     usage, -repeats, seasonal, pair_priority(first, None))
-        return protected, first['relevance']
+        # In a single-tail fallback the completed title must carry the first
+        # selling point, even when it is expressed by a separate source slot.
+        quality = (board, bool(seasonal), solid, demand,
+                   first['reference'], first['head_first'], first['head'] != 'Schuhe')
+        return (quality, -repeats), (bool(tail_points(spec, first)), usage, seasonal, pair_priority(first, None), first['relevance'])
 
     a, b = first['profile'], second['profile']
     needs = _topics(a['needs'] + b['needs'])
     selling = _topics(tail_points(spec, first) + tail_points(spec, second))
     current = (board[0], board[2]) if seasonal else board
     shared = first.get('prior_partners', {}).get(second['phrase'], 0)
-    # Compare the pair as a whole before choosing its order. Swapping sides
-    # or changing the suffix does not make a repeated search pair new.
-    protected = (len(seasonal), current, solid, demand, len(selling),
-                 int(a['strong']) + int(b['strong']), -shared, usage[0],
-                 # For equivalent needs, protect rank and seasonal evidence
-                 # before rotating the spelling of a frequently used query.
-                 board, seasonal, usage[1], len(needs), pair_priority(first, second),
-                 not sparse(first) and a['demand'],
-                 first['head_first'] and first['head'] != 'Schuhe',
-                 bool(tail_points(spec, first)), -repeats,
-                 *first['relevance'][:3])
-    return protected, (first['relevance'][3:], second['relevance'])
+    quality = (len(seasonal), current, solid, demand, len(selling),
+               not sparse(first) and a['demand'], first['head_first'] and first['head'] != 'Schuhe',
+               bool(tail_points(spec, first)), board)
+    detail = (int(a['strong']) + int(b['strong']), -shared, usage[0], seasonal, usage[1],
+              len(needs), pair_priority(first, second), first['relevance'], second['relevance'])
+    return (quality, -repeats), detail
 
 
 def detail_rank(spec, first, second, keys):
@@ -421,7 +434,7 @@ def _complete(spec, hit, start, prefix):
             extra = slot_writer.claims(spec, keys)
             if extra is None or not set(spec['required']) <= start | extra:
                 continue
-            if 'low' in keys or ('laces' in keys and 'elastic_laces' in spec['title_forms']):
+            if ('low' in keys and not spec.get('low_detail')) or ('laces' in keys and 'elastic_laces' in spec['title_forms']):
                 continue
             if not de_season.MONTHS.keys().isdisjoint(keys) and ('hiking' in keys or 'casual' in keys):
                 continue
@@ -751,8 +764,10 @@ def prepare(product, rows, obs, *, config=None):
                     promoted[k] = q['original']
                     weights[k] += 4
     facts['ranked_attributes'] = promoted
-    if 'low' in weights:
-        weights['low'] = 32
+    # Preserve the evidence score of a confirmed low cut. Never promote an
+    # ambiguous silhouette, or force a neutral style to use a sneaker term.
+    if 'low' in weights and (conflict or 'high' in features):
+        weights['low'] = 0
     if 'tread' in weights and obs['category'] != 'outdoor':
         weights['tread'] = min(weights['tread'], 60)
     families = {**de_shoes.FAMILY, 'warm': 'lined', 'lift': 'tread', 'canvas': 'mesh', 'casual': 'occasion', 'running': 'occasion', 'hiking': 'occasion',
@@ -830,6 +845,7 @@ def prepare(product, rows, obs, *, config=None):
              (k in selling or weights.get(k, 0) >= 70)}
     facts['slots'] = dict(
         allow_xiyou=bool(product.get('allow_xiyou')),
+        low_detail='low' in selling and not conflict and 'high' not in features,
         nouns={h: h for h in facts['core_heads']}, implicit=de_shoes.IMPLIED,
         families=families, locale='DE', verified_keywords=True, dual_first=True, type_conflict=conflict, neutral=neutral,
         extended_details={k: v for k, v in LONG_DETAILS.items() if k in features},
@@ -843,6 +859,17 @@ def prepare(product, rows, obs, *, config=None):
         queries=queries, keywords=keywords, weights=weights, required=required, lead_first=True,
         title_only=['Schuhe', 'Trekkingschuhe', *de_search.SEASON_HEADS],
         check_shared_words=True, selling_points=selling)
+    # Keep the same evidence gate as the query parser. Never harvest a
+    # modifier from other titles or from an unrelated long-tail keyword.
+    if 'breathable' in named and 'mesh' in features:
+        sources = sorted({p['source'] for row in rows
+                          if row.get('kind') == 'attribute' and not row.get('matched_alias')
+                          and normalized(row['phrase']) == 'luftig'
+                          for p in row.get('source_file_placements', ())
+                          if p.get('role') == 'attribute' and p.get('source')
+                          and p['source'] != 'xiyou_system'})
+        if sources:
+            facts['slots']['short_attributes'] = {'breathable': {'Luftig': sources}}
     if 'hiking' in named:
         # A verified hiking noun already expresses the activity, including
         # inside a short supplementary slot. Do not append Wandern again.

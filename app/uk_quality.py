@@ -384,6 +384,10 @@ def _review_lines(assigned):
                 lines.append(f"同档通过标题长度和去重的原词组合 {allocation['title_sets']} 组，调序与后缀变化不重复计数。")
                 if len(leads) == 2:
                     lines.append(f"同一组搜索需求在其他款已用 {allocation['prior_pair']} 次。")
+                if allocation.get('title_openings'):
+                    lines.append(f"同档通过标题筛选的开头 {len(allocation['title_openings'])} 个。"
+                                 f"结合卖点、搜索证据、开头使用次数与亮点后，交给 AI 的开头为 "
+                                 + ' / '.join(choice.get('openings', ())))
                 if allocation['required']:
                     lines.append('同档所有可组标题都含有　' + ' / '.join(allocation['required']))
                 if allocation['sparse']:

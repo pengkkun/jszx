@@ -273,16 +273,18 @@ def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights
     if facts['slots'].get('tier') != 'strict':
         return _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, facts)
     from . import de_slots
-    failures = []
+    failures = {}
     for attempt in de_slots.attempts(facts):
         spec = attempt['slots']
         tier = spec['tier']
         try:
             rep = _compose(category, bank_count, obs, meta, reserved, prior_highlights, backend, attempt, vote)
         except NoCombination as exc:
-            failures.append(de_slots.STRATEGIES[tier] + ' · ' + str(exc))
+            failures[tier] = de_slots.STRATEGIES[tier] + ' · ' + str(exc)
             continue
         assigned = rep['assigned']
+        if failures.pop(tier, None):
+            attempt['review_notes'].append('保留两条完整原词，调整有商品依据的属性后通过标题和亮点检查。')
         assigned.update(strategy=de_slots.STRATEGIES[tier], composition_tier=tier)
         if attempt.get('closure_warning'):
             rep['result']['issues'].append(attempt['closure_warning'])
@@ -293,10 +295,10 @@ def compose_prepared(category, bank_count, obs, meta, reserved, prior_highlights
                 assigned['needs_human_review'] = True
                 rep['result']['issues'].append(f"请复核「{lead['phrase']}」的需求，近 52 周仅 {n} 周有正搜索量记录")
         if failures:
-            assigned.update(fallback_reason=' / '.join(failures), needs_human_review=True)
+            assigned.update(fallback_reason=' / '.join(failures.values()), needs_human_review=True)
             rep['result']['issues'].append('请复核二次组合 · ' + assigned['strategy'])
         return rep
-    raise NoCombination('未找到符合商品证据及长度要求的组合。' + ' / '.join(failures))
+    raise NoCombination('未找到符合商品证据及长度要求的组合。' + ' / '.join(failures.values()))
 
 
 class NoCombination(AIError):
@@ -343,7 +345,11 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
                                      for k in keys)
                         fit = (coverage[:2], useful - len(keys), bool(core),
                                bool(core and core['attrs']), bool(core and core['reference']))
-                        relevance = (search, fit, coverage)
+                        # Compare complete benefit coverage and filler burden
+                        # before splitting ties by exact opening frequency.
+                        (quality, frequency), tie = search
+                        protected = (quality, fit[:2], frequency)
+                        relevance = ((protected, tie), fit, coverage)
                     else:
                         relevance = (search, -reuse, not front, relevance[-1])
             else:
@@ -459,6 +465,9 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
             from itertools import product as combinations_of_forms
             layout['title_attributes'] = next(list(parts) for parts in combinations_of_forms(
                 *(spec['title_forms'][k] for k in keys)) if ' '.join(parts) == layout['title_suffix'])
+            for key, part in zip(keys, layout['title_attributes']):
+                if sources := spec.get('short_attributes', {}).get(key, {}).get(part):
+                    notes.append(dict(phrase=part, operation='标题属性短写，未计作长尾', sources=sources))
             if spec.get('sample_layout'):
                 preferred = spec['sample_layout']['preferred']
                 layout['sample_matches'] = [part for k, part in zip(keys, layout['title_attributes'])
