@@ -75,7 +75,12 @@ def replacements(spec, options, has_highlight, reports):
             topics = de_slots._topics(de_slots.NEEDS[k] for k in spec['selling_points'])
             uncovered = topics - de_slots._topics(first['profile']['needs'])
             if uncovered.isdisjoint(de_slots._topics(q['profile']['needs'])):
-                continue
+                # A scarce secondary may move into a factual title slot.
+                # The replacement still needs a distinct, specific use and
+                # all lost details must fit in the title, never just the highlight.
+                if (not de_traffic.sparse(second) or not q['profile']['demand']
+                        or de_slots.precision_issue(short, first)):
+                    continue
         retain = sorted(required - attributes)
         if not set(retain) <= spec['title_forms'].keys():
             continue
@@ -84,6 +89,14 @@ def replacements(spec, options, has_highlight, reports):
             continue
         evidence.update(primary=first['phrase'], previous=second['phrase'], previous_title=title,
                         previous_tier=spec['tier'], replacement=q['phrase'], retain=retain)
+        evidence['prior_uses'] = q.get('prior_exact', 0)
         candidates.append(evidence)
-    for evidence in sorted(candidates, key=lambda x: (x['after']['positive'], x['after']['total']), reverse=True):
-        yield dict(short, comparison=evidence)
+    for evidence in sorted(candidates, key=lambda x: (
+            x['after']['positive'], x['after']['total'], -x['prior_uses']), reverse=True):
+        # A retained sole claim may be spelled out as a German attribute.
+        # Keep both original queries verbatim. Never count this as a new query.
+        forms = dict(short['title_forms'])
+        if 'chunky' in evidence['retain']:
+            forms['chunky'] = tuple(dict.fromkeys((*forms['chunky'], 'Mit Dicker Sohle',
+                                                    'Mit Dicker Schuhsohle')))
+        yield dict(short, comparison=evidence, title_forms=forms)

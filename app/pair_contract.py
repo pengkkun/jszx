@@ -50,7 +50,10 @@ def errors(title, bullets, assigned, *, candidate=False):
         # The selection engine checks candidate text against the permitted
         # pairs before it records the winner. Saved drafts must prove both.
         recorded = None
-        if german and not candidate:
+        from . import de_footwear
+        if assigned.get('writer_rule_version') == de_footwear.REVISION:
+            result.extend(de_footwear.audit(title, text, assigned))
+        elif german and not candidate:
             from .de_suggestions import verified
             from . import de_slots
             recorded = assigned.get('search_queries')

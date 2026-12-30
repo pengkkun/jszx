@@ -1,3 +1,5 @@
+> 0.10.91 德国男鞋新增 de_footwear.FactPlan。普通鞋优先走 de_allocation.Plan。图证允许而长尾不可用时才尝试商品事实稿。facts 不参与补词、词对和原词命中统计，参与跨款标题与亮点去重。审核按 REVISION、原词表来源和结构记录重建双字段。对照 de_slots.search_rank、de_competition.replacements 检查稀少词重用和三词竞争。季节与非季节的榜单排序键须同型。保留旧版 reference_only 的导出限制。
+
 > 0.10.90 德国男鞋新快照含 joint_highlight。de_highlights.choose 为每个标题状态分配一条亮点，de_choice.shortlist 将整套候选交给模型。ai_choice.pairs 记录模型推荐，selected_composition.highlight_plan 记录采用的亮点及来源。扩写只使用同款属性，由 slot_writer.audit 同源重建。亮点的完整查询、两词词表基础短语和属性组合须区分展示，不计入标题双长尾数。旧快照和英国类目继续走原分支。
 
 > 0.10.89 德国男鞋在 slot_writer._compose 选稿前调用 de_competition.replacements。Plan.reports 保留当批可用的周报，仅在内存用于同周比较。胜出的三词组合仍属 short，slots.comparison 保存换词证据。de_slots.keyword_titles 也在复核和导出时限制主副原词与后段必留属性。补位三词、旧稿和英国类目不需要比较记录。

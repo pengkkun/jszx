@@ -453,6 +453,13 @@ def search_rank(spec, first, second, repeats):
     seasonal = de_season.priority(first, second) if second else de_season.strength(first.get('season'))
     demand = sum(q['profile']['demand'] for q in leads)
     solid = sum(q['profile']['demand'] and not sparse(q) for q in leads)
+    # Protect attribute fit and ABA. Among comparable choices prefer recorded
+    # demand on both tails, avoiding repeated exposure to a sparse term.
+    stable = sum(bool(q.get('aba_board')) or (
+        (q.get('traffic') or {}).get('weeks') == 52 and not q['traffic'].get('expired')
+        and q['traffic'].get('positive_weeks', 0) >= 3) for q in leads)
+    repeat_risk = sum(q.get('prior_exact', 0) for q in leads if sparse(q))
+    distribution = (stable, -repeat_risk, -sum(sparse(q) for q in leads))
     usage = (-sum(q.get('prior_intent', 0) for q in leads),
              -sum(q.get('prior_exact', 0) for q in leads))
     # Conditions for comparing openings are kept separate from tie-breaks.
@@ -460,18 +467,18 @@ def search_rank(spec, first, second, repeats):
     if not second:
         # In a single-tail fallback the completed title must carry the first
         # selling point, even when it is expressed by a separate source slot.
-        quality = (board, bool(seasonal), solid, demand,
+        quality = (board, bool(tail_points(spec, first)), distribution, bool(seasonal), solid, demand,
                    first['reference'], first['head_first'], first['head'] != 'Schuhe')
         return (quality, -repeats), (bool(tail_points(spec, first)), usage, seasonal, pair_priority(first, None), first['relevance'])
 
     a, b = first['profile'], second['profile']
     needs = _topics(a['needs'] + b['needs'])
     selling = _topics(tail_points(spec, first) + tail_points(spec, second))
-    current = (board[0], board[2]) if seasonal else board
+    current = (board[0], (), board[2]) if seasonal else board
     shared = first.get('prior_partners', {}).get(second['phrase'], 0)
-    quality = (len(seasonal), current, solid, demand, len(selling),
+    quality = (current, len(selling), distribution, len(seasonal), solid, demand,
                not sparse(first) and a['demand'], first['head_first'] and first['head'] != 'Schuhe',
-               bool(tail_points(spec, first)), board)
+               bool(tail_points(spec, first)), board, -shared, usage[0])
     detail = (int(a['strong']) + int(b['strong']), -shared, usage[0], seasonal, usage[1],
               len(needs), pair_priority(first, second), first['relevance'], second['relevance'])
     return (quality, -repeats), detail

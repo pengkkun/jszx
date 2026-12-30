@@ -26,10 +26,10 @@ def batch_summary(drafts, total):
         if leads and not (data.get('selected_composition') or {}).get('opening'):
             openings[leads[0]['phrase']] += 1
     lines = [f"德国男鞋共 {total} 款 · 精准双长尾 {modes['strict']} · 互补双长尾 {modes['support']} · "
-             f"三词副长尾 {modes['short']} · 范本单长尾 {modes['sample']} · 待核词参考稿 {modes['reference']} · 其他已确认稿 {modes['previous']} · 未完成 {total - sum(modes.values())}",
+             f"三词副长尾 {modes['short']} · 范本单长尾 {modes['sample']} · 商品事实稿 {modes['facts']} · 待核词参考稿 {modes['reference']} · 其他已确认稿 {modes['previous']} · 未完成 {total - sum(modes.values())}",
              f"出稿中仅一条合格候选的有 {single_choice} 款。实际采用原词共 {len(terms)} 条。"]
     if inspected:
-        lines.append(f"已核对的 {inspected} 款完整稿中，{eligible_pairs} 款有独立词对，"
+        lines.append(f"已核对的 {inspected} 款核验长尾稿中，{eligible_pairs} 款有独立词对，"
                      f"{used_pairs} 款采用双长尾。另有 {inspected - eligible_pairs} 款在核验词中找不到独立词对。")
     if terms:
         word, count = terms.most_common(1)[0]
@@ -82,6 +82,7 @@ class Plan:
     pair_count: int
     group: dict
     reports: dict = None
+    sources: dict = None
 
     def allocation_order(self):
         # Give scarce pairs their first choice before singles consume them.
@@ -122,22 +123,37 @@ class Plan:
                    if (term := de_suggestions.key(q['original'])) in available}
         return cls(facts, obs, meta, len(rows), len(pairs),
                    dict(name=group.get('name', ''), search_reference=group.get('search_reference', ''),
-                        buyer_order=facts.get('buyer_order', {})), reports)
+                        buyer_order=facts.get('buyer_order', {}), allow_xiyou=group.get('allow_xiyou')),
+                   reports, de_shoes.source_heads(rows))
 
     def compose(self, drafts, sku, reserved, highlights, backend, config=None):
         def vote(tier, candidates):
             return de_choice.choose(config, self.group, self.facts, tier, candidates)
 
         record_usage(self.facts, drafts, sku, reserved[0])
+        def complete(reason):
+            from .de_footwear import FactPlan
+            from .llm import AIError, AIBalanceError
+            plan = FactPlan(self.group, self.obs, self.meta, self.sources or {}, reason,
+                            dict(buyer_order=self.facts.get('buyer_order')))
+            try:
+                rep = plan.compose(drafts, sku, reserved, highlights, backend, config)
+            except AIBalanceError:
+                raise
+            except AIError:
+                return self.reference(reason, backend, vote)
+            self.facts = plan.facts
+            return rep
+
         if self.obs.get('boot_disputed'):
-            return self.reference('两组图片对靴款判断不一致，仅供核对鞋型，不能确认或导出', backend, vote)
+            return complete('两组图对鞋型判断不一致，只采用共同结构')
         if self.facts.get('missing_main'):
-            return self.reference(self.facts['missing_main'], backend, vote)
+            return complete(self.facts['missing_main'])
         try:
             rep = slot_writer.compose_prepared(de_shoes.CATEGORY, self.bank_count, self.obs,
                                                self.meta, reserved, highlights, backend, self.facts, vote=vote, reports=self.reports)
         except slot_writer.NoCombination as exc:
-            return self.reference(str(exc), backend, vote)
+            return complete(str(exc))
         if self.facts.get('ai_choice'):
             rep['assigned']['fact_evidence']['ai_choice'] = self.facts['ai_choice']
         picks = self.facts.get('ai_choice', {}).get('titles', [])

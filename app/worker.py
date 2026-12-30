@@ -220,7 +220,7 @@ class GenerateWorker(QThread):
                     if cat == de_shoes.CATEGORY:
                         from .de_allocation import Plan
                         from .de_shoes import source_heads
-                        de_shoes.check_name(group)
+                        from .de_footwear import FactPlan
                         parent = next((m for m in members if m['sku'] == sku), {})
                         group['search_reference'] = (parent.get('attributes') or {}).get('原德语标题', '')
                         if len(source_heads(scoped_bank)) < 2:
@@ -244,7 +244,15 @@ class GenerateWorker(QThread):
                                 '已核实鞋型' if check['accepted'] else '未能核实鞋型')
                             self.log.emit(f"{sku} {check['reason']}，另取同款 {check['additional_images']} 张不同图片，{result}")
                         review = None if self.use_xiyou_system else lambda facts: self._review_expansion(sku, facts)
-                        plan = Plan.prepare(group, scoped_bank, obs, meta, review, config=self.config)
+                        try:
+                            plan = Plan.prepare(group, scoped_bank, obs, meta, review, config=self.config)
+                        except AIBalanceError:
+                            raise
+                        except de_shoes.AIError as exc:
+                            from .de_footwear import eligible
+                            if not eligible(group.get('name', ''), obs):
+                                raise
+                            plan = FactPlan(group, obs, meta, source_heads(scoped_bank), str(exc), {})
                         if self._plan_de_batch:
                             self.log.emit(f'{sku} 有 {plan.pair_count} 种初始精准双长尾组合，等待跨款分配')
                             return '待分配', plan
@@ -322,6 +330,9 @@ class GenerateWorker(QThread):
         highlight=res.get('highlight','') or ''
         if old and old.get('approved'):
             return '失败','已确认短标题亮点不会被新生成结果覆盖'
+        if (assigned.get('composition_tier') == 'facts' and old and old['assigned'].get('search_queries')
+                and not pair_contract.errors(old['title'], old['bullets'], old['assigned'])):
+            return '完成', '本次仅有商品事实稿，保留已有核验长尾及亮点'
         if assigned.get('reference_only') and title.strip():
             if old and not old['assigned'].get('reference_only'):
                 return '失败', '仅有待核词参考稿，保留原稿。' + assigned['fallback_reason']
@@ -346,14 +357,14 @@ class GenerateWorker(QThread):
         from .short_pair_v150 import cross_sku_is_shared_keyword
         from .uk_facts import REVISIONS
         from .uk_heads import shared_core_phrase
-        from . import uk_upper, slot_writer
+        from . import uk_upper, slot_writer, de_footwear
         titles, keywords, combos = set(), set(), set()
         for draft in self.store.drafts() if drafts is None else drafts:
             data = draft.get('assigned') or {}
             if (draft['sku'] == sku or data.get('selected_keyword_category') != category
                     or not str(data.get('writer_rule_version', '')).startswith('v150')
                     or (not draft['approved'] and (draft['issues'] or data.get('needs_human_review'))
-                        and (data.get('writer_rule_version') not in (uk_upper.REVISION, slot_writer.REVISION) or
+                        and (data.get('writer_rule_version') not in (uk_upper.REVISION, slot_writer.REVISION, de_footwear.REVISION) or
                              pair_contract.errors(draft['title'], draft['bullets'], data)))):
                 continue
             titles.add(normalized(draft['title']))
@@ -683,7 +694,11 @@ class GenerateWorker(QThread):
         finally:
             self._plan_de_batch = False
         if waiting and self.use_xiyou_system and not self.cancelled.is_set():
-            self._expand_de_plans(waiting, kw_rows)
+            from .de_allocation import Plan
+            ordinary = {k: v for k, v in waiting.items() if isinstance(v, Plan)}
+            if ordinary:
+                self._expand_de_plans(ordinary, kw_rows)
+                waiting.update(ordinary)
         if self.mode == 'short_pair' and self.selected_categories == ['DE男士运动鞋']:
             import json
             from . import de_expansion

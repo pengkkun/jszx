@@ -1511,7 +1511,9 @@ class MainWindow(QMainWindow):
             data=d.get('assigned') or {}
             if data.get('reference_only'):
                 status='待核词·仅参考'
-            elif (pair_contract.is_pair(data) and data.get('selected_keyword_category')=='DE男士运动鞋'
+            elif data.get('composition_tier')=='facts' and not errors and not d['approved']:
+                status='商品事实稿·待审'
+            elif (data.get('composition_tier') != 'facts' and pair_contract.is_pair(data) and data.get('selected_keyword_category')=='DE男士运动鞋'
                     and len(data.get('search_queries') or [])!=(1 if data.get('composition_tier')=='sample' else 2)):
                 status='长尾依据不全·需重生成'
                 errors=max(1,errors)
@@ -1626,6 +1628,8 @@ class MainWindow(QMainWindow):
                 self.title_header_label.setText('德国男鞋 · 65–75字符 · ' + (
                     label + '　' + '  /  '.join(tails) if len(tails)==len(d['assigned'].get('search_queries') or [])==expected
                     else '长尾证据不全，需重新生成'))
+                if tier=='facts':
+                    self.title_header_label.setText('德国男鞋 · 商品事实稿 · 仅核心词有词表依据，请复核鞋型')
                 if d['assigned'].get('reference_only'):
                     self.title_header_label.setText('德国男鞋 · 待核词参考稿 · 核心词与属性，不计作长尾')
             self.title_edit.setPlaceholderText('65–75字符短标题；两个互补搜索长尾，优先有来源的真实卖点。')
@@ -1700,7 +1704,13 @@ class MainWindow(QMainWindow):
                 if isinstance(n,dict):texts.append('来源：'+str(n.get('phrase',''))+'（'+str(n.get('operation',''))+'）'+'、'.join(n.get('sources') or []))
             for k,obs in (assign.get('vision_facts') or {}).items():
                 if isinstance(obs,dict):texts.append('识图 '+str(k)+'：'+str(obs.get('value',''))+' / '+str(obs.get('confidence','')))
-            if assign.get('reference_only'):
+            if assign.get('composition_tier') == 'facts':
+                texts.append('商品事实稿 · 未计作核验长尾 · ' + assign['fallback_reason'])
+                if assign['fact_evidence'].get('combined_views'):
+                    texts.append('两组同款图片均确认靴型，采用无冲突的可见结构。')
+                texts.append('图片依据　' + ' / '.join(assign['fact_evidence']['features'].values()))
+                texts.append('请在导出前核对鞋型及适用人群。')
+            elif assign.get('reference_only'):
                 from .uk_quality import review_lines
                 texts.extend(review_lines(assign))
             elif assign.get('strategy') and 'pair_count' in assign:
