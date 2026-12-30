@@ -296,7 +296,15 @@ def review_lines(assigned):
         status = f'第 {views} 张确认低帮运动鞋外形' if check.get('accepted') else '未确认运动鞋外形，保留原鞋型'
         lines.append('鞋型轮廓复核　' + status)
     facts = assigned.get('fact_evidence') or {}
-    if (facts.get('buyer_order') or {}).get('points'):
+    if scores := facts.get('need_scores'):
+        from .de_slots import NEEDS
+        lines.append('购买需求评分　商品 35（含 AI 判断 10） / 西柚排名与搜索量 25 / 下拉 15 / 精准度 15 / 范本 10')
+        for key in facts['selling_points']:
+            row = scores[key]
+            lines.append(f"{NEEDS[key]}　{row['total']:g} 分 · {row['fit']:g} / {row['traffic']:g} / "
+                         f"{row['dropdown']} / {row['precision']} / {row['reference']} · "
+                         + (row['term'] or '仅商品及范本依据'))
+    elif (facts.get('buyer_order') or {}).get('points'):
         from .de_slots import NEEDS
         lines.append('配词前选出的购买需求　' + ' / '.join(
             NEEDS.get(k, k) for k in facts['selling_points']) + '（AI 排序，同类合并）')
@@ -355,6 +363,8 @@ def _review_lines(assigned):
         anchors = (assigned.get('fact_evidence') or {}).get('search_anchors', [])
         available = [a['phrase'] for a in anchors if pair_contract.precise_tail(a['phrase'])]
         lines.append(f'通过商品证据筛选的四词以上搜索词　{len(available)} 条')
+        if short_count := len(anchors) - len(available):
+            lines.append(f'另有 {short_count} 条三词候选，仅可作为副长尾。')
         if query.get('reference'):
             lines.append('与本款自建标题开头一致')
         if query.get('suggestion'):
@@ -395,7 +405,7 @@ def _review_lines(assigned):
                     lines.append('同档另有搜索记录更充分的完整选项　' + alt if alt else
                                  '在本批同档候选中，未找到全部原词都有较持续搜索记录的替代稿。')
             for k, term in assigned['fact_evidence'].get('ranked_attributes', {}).items():
-                lines.append(f"品名与周榜原词均支持 {de_slots.NEEDS.get(k,k)}　{term} · 卖点加 4 分")
+                lines.append(f"品名与周榜原词均支持 {de_slots.NEEDS.get(k,k)}　{term} · 属性基础分加 4 分")
             for i, lead in enumerate(leads, 1):
                 check = lead['suggestion']
                 lines.append(f"长尾 {i} 来源　" + ' / '.join(lead['sources']))

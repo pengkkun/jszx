@@ -2,6 +2,8 @@
 import json
 from datetime import date
 
+from .de_search import short_tail
+
 SETTING = 'de_search_box_observations'
 
 
@@ -17,8 +19,8 @@ def checked(record):
     if any(not isinstance(record.get(k), str) or not record[k].strip() for k in fields):
         raise ValueError('下拉记录须有原词、输入前缀、查验日期和配送地区')
     phrase, prefix = key(record['phrase']), key(record['prefix'])
-    if not phrase.startswith(prefix) or prefix == phrase or len(phrase.split()) < 4:
-        raise ValueError('请记录输入完整长尾之前出现的四词以上建议')
+    if not phrase.startswith(prefix) or prefix == phrase or (len(phrase.split()) < 4 and not short_tail(phrase)):
+        raise ValueError('请记录输入完整长尾之前出现的四词以上原词或合格的三词副长尾')
     if type(record.get('rank')) is not int or record['rank'] < 1:
         raise ValueError('请填写实际下拉位置')
     day = date.fromisoformat(record['observed'])
@@ -56,7 +58,7 @@ def uploaded(rows):
                     or placement['source'] == 'xiyou_system'):
                 continue
             term = key(row['phrase'])
-            if len(term.split()) >= 4:
+            if len(term.split()) >= 4 or short_tail(term):
                 sources.setdefault(term, set()).add(placement['source'])
     return {term: sorted(places) for term, places in sources.items()}
 

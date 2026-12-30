@@ -125,13 +125,19 @@ def build(rows, store, board, repo, enabled, cancelled, log, profiles=(), librar
     except ValueError as exc:
         log(f'{exc} 仅使用已有网页查验记录。')
     checks = de_suggestions.load(store)
-    log(f'本批上传四词以上原词 {len(uploaded)} 条，已有网页下拉记录 {len(checks.keys() & uploaded.keys())} 条。')
+    log(f'本批上传主副长尾候选 {len(uploaded)} 条，已有网页下拉记录 {len(checks.keys() & uploaded.keys())} 条。')
     if not enabled or cancelled.is_set():
         return rows, {}
 
     scores = {t: de_discovery.fit(t, profiles) for t in checks.keys() - uploaded.keys()}
     other = sorted((t for t in scores if scores[t]), key=lambda t: (-scores[t], t))
     missing = [t for t in other if t not in external and traffic.get(t, {}).get('expired', True)]
+    # Use the remaining weekly lookup budget to compare verified workbook
+    # terms, without treating missing volume as a rejection of an upload.
+    local = sorted(t for t in checks.keys() & uploaded.keys()
+                   if t not in external and traffic.get(t, {}).get('expired', True)
+                   and de_discovery.fit(t, profiles))
+    missing.extend(local)
     if len(missing) > 50:
         log(f'本批最多查 50 条，另有 {len(missing)-50} 条待核对西柚周报。')
     if missing and hasattr(repo, 'lookup_de_terms'):

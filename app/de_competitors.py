@@ -187,8 +187,8 @@ def find(store, repo, ids, profiles, gaps, cancelled, log):
             term = item['term']
             if precise_tail(term):
                 four.add(term)
-                if de_search.parse_query(term, slots=True):
-                    origins[term].append(dict(item, asin=asin, source=source, observed=observed))
+            if de_search.candidate(term) and de_search.parse_query(term, slots=True):
+                origins[term].append(dict(item, asin=asin, source=source, observed=observed))
     log(f'竞品反查获得 {count} 条自然流量记录，去重后四词以上 {len(four)} 条，'
-        f'符合德语男鞋词型 {len(origins)} 条。仍须核验下拉、词源和商品。')
+        f'含三词副长尾在内符合德语男鞋词型 {len(origins)} 条。仍须核验下拉、词源和商品。')
     return dict(origins)

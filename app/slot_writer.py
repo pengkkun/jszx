@@ -411,6 +411,8 @@ def _compose(category, bank_count, obs, meta, reserved, prior_highlights, backen
             from .de_slots import rejection_reason
             if spec.get('tier') == 'sample':
                 raise NoCombination('原词与可核实属性无法同时满足标题和亮点长度及去重要求')
+            if spec.get('tier') == 'short':
+                raise NoCombination('没有能通过独立需求、长度、亮点及去重核验的三词副长尾组合')
             if spec.get('tier') == 'support':
                 raise NoCombination('无可通过长度和去重检查的互补组合' if had_pair_title else
                                     '缺少不同鞋类词、不同需求且不重复用词的两条原词')

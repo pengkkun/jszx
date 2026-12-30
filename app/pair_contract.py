@@ -57,7 +57,7 @@ def errors(title, bullets, assigned, *, candidate=False):
             tier = spec.get('tier', 'strict')
             if (tier not in de_slots.STRATEGIES or tier != assigned.get('composition_tier', 'strict')
                     or (tier != 'strict' and not assigned.get('fallback_reason'))
-                    or (tier == 'support' and spec.get('type_conflict'))):
+                    or (tier in ('support', 'short') and spec.get('type_conflict'))):
                 return result + ['错误：德国男鞋组合等级与复核依据不一致，请重新生成']
             if (assigned.get('writer_rule_version') != slot_writer.REVISION
                     or not spec.get('verified_keywords') or spec.get('locale') != 'DE'
@@ -70,6 +70,10 @@ def errors(title, bullets, assigned, *, candidate=False):
                     or not all(verified(q) and q in spec.get('queries', ()) for q in recorded)
                     or (assigned.get('selected_composition') or {}).get('tails') != [q['phrase'] for q in recorded]):
                 return result + ['错误：主副长尾与词表或下拉查验依据不一致，请重新匹配']
+            if (not precise_tail(recorded[0]['phrase'])
+                    or (tier == 'short' and not de_slots.compatible_pair(spec, *recorded))
+                    or (tier != 'short' and any(not precise_tail(q['phrase']) for q in recorded))):
+                return result + ['错误：主长尾至少四词，三词原词仅可用于独立的短副长尾']
             opening = (assigned.get('selected_composition') or {}).get('opening')
             prefix = (opening['text'] + ' ' if opening else '') + ' '.join(q['phrase'] for q in recorded)
             core = (assigned.get('selected_composition') or {}).get('supplementary_core')

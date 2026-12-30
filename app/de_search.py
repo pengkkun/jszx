@@ -69,6 +69,23 @@ def parse_query(phrase, *, slots=False):
     return head, attrs
 
 
+def short_tail(phrase):
+    # German compounds can carry a specific need in three words. A bare
+    # season or comfort adjective with Schuhe is still too broad.
+    if len(phrase.split()) != 3 or not all(any(c.isalpha() for c in w) for w in phrase.split()):
+        return False
+    parsed = parse_query(phrase, slots=True)
+    if not parsed or not parsed[1]:
+        return False
+    head, attrs = parsed
+    return head != 'Schuhe' or bool(set(attrs) - {'summer', 'winter', 'autumn', 'spring',
+                                                'light', 'breathable', 'casual'})
+
+
+def candidate(phrase):
+    return precise_tail(phrase) or short_tail(phrase)
+
+
 def anchors(rows, facts, reference, slots=False):
     prior = normalized(reference) + ' '
     found = {}

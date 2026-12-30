@@ -406,7 +406,7 @@ class GenerateWorker(QThread):
                     hits = self.de_aba.keys() & de_suggestions.uploaded(rows).keys()
                     checked = hits & de_suggestions.load(self.store).keys()
                     self.log.emit(f"西柚 ABA 周榜截至 {board['end']}，共 {len(self.de_aba)} 条，"
-                                  f"命中上传四词以上原词 {len(hits)} 条，其中已查下拉 {len(checked)} 条。")
+                                  f"命中上传主副长尾候选 {len(hits)} 条，其中已查下拉 {len(checked)} 条。")
                 else:
                     self.log.emit('德国站 ABA 周榜为空或已过期，可在西柚词库管理中更新。')
                 from . import de_expansion

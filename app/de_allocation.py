@@ -18,7 +18,7 @@ def batch_summary(drafts, total):
         single_choice += len(anchors) == 1 and not data.get('reference_only')
         leads = data.get('search_queries', ())
         info = (data.get('fact_evidence') or {}).get('pair_diagnosis')
-        if info and data.get('composition_tier') in ('strict', 'support', 'sample'):
+        if info and data.get('composition_tier') in ('strict', 'support', 'short', 'sample'):
             inspected += 1
             eligible_pairs += bool(info['matched'])
             used_pairs += len(leads) == 2
@@ -26,7 +26,7 @@ def batch_summary(drafts, total):
         if leads and not (data.get('selected_composition') or {}).get('opening'):
             openings[leads[0]['phrase']] += 1
     lines = [f"德国男鞋共 {total} 款 · 精准双长尾 {modes['strict']} · 互补双长尾 {modes['support']} · "
-             f"范本单长尾 {modes['sample']} · 待核词参考稿 {modes['reference']} · 其他已确认稿 {modes['previous']} · 未完成 {total - sum(modes.values())}",
+             f"三词副长尾 {modes['short']} · 范本单长尾 {modes['sample']} · 待核词参考稿 {modes['reference']} · 其他已确认稿 {modes['previous']} · 未完成 {total - sum(modes.values())}",
              f"出稿中仅一条合格候选的有 {single_choice} 款。实际采用原词共 {len(terms)} 条。"]
     if inspected:
         lines.append(f"已核对的 {inspected} 款完整稿中，{eligible_pairs} 款有独立词对，"
@@ -92,7 +92,9 @@ class Plan:
                      for _, hit, _, _ in slot_writer.titles(support)}
             if pairs:
                 return 1, len(pairs)
-        return 2, len(self.facts['search_anchors'])
+            if self.facts['pair_diagnosis'].get('short'):
+                return 2, self.facts['pair_diagnosis']['short']
+        return 3, len(self.facts['search_anchors'])
 
     @classmethod
     def prepare(cls, group, rows, obs, meta, review=None, config=None):

@@ -2,12 +2,11 @@
 from datetime import date
 
 from . import de_search, de_suggestions
-from .pair_contract import precise_tail
 
 
 def pending(uploaded, checks):
     """Check only exact workbook terms that the product matcher understands."""
-    return sorted(w for w in uploaded if w not in checks and precise_tail(w)
+    return sorted(w for w in uploaded if w not in checks and de_search.candidate(w)
                   and de_search.parse_query(w, slots=True))
 
 
@@ -88,7 +87,7 @@ def search(prefixes, cancelled=None):
                         raise ValueError('德国站搜索框内容变化，已停止查验。')
                     for rank, raw in enumerate(suggestions.all_inner_texts(), 1):
                         term = de_suggestions.key(raw)
-                        if (term.startswith(prefix) and term != prefix and precise_tail(term)
+                        if (term.startswith(prefix) and term != prefix and de_search.candidate(term)
                                 and (wanted is None or term in wanted) and term not in matched):
                             matched[term] = de_suggestions.checked(dict(
                                 site='Amazon.de', phrase=term, prefix=prefix, rank=rank,

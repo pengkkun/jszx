@@ -6,7 +6,7 @@ import json
 from . import de_search, de_slots, de_suggestions, de_traffic
 from .pair_contract import precise_tail
 
-CACHE = 'de_shoe_related_queries_v1'
+CACHE = 'de_shoe_related_queries_v2'
 MAX_SEEDS = 6
 # Query fragments. Neither these fragments nor a related-search response is
 # sufficient evidence for a title. The original must pass the weekly report gate.
@@ -49,7 +49,7 @@ def priorities(facts):
     """Prefer missing nouns, especially when split nouns all reuse Schuhe."""
     anchors = facts['search_anchors']
     spec = facts['slots']
-    solid = [q for q in anchors if not de_traffic.sparse(q)]
+    solid = [q for q in anchors if precise_tail(q['phrase']) and not de_traffic.sparse(q)]
     if spec['type_conflict']:
         return {} if anchors else {'Schuhe': 1}
     diagnosis = de_slots.pair_diagnosis(dict(spec, queries=solid))
@@ -95,14 +95,14 @@ def fetch(url, seed, fragments, cycle):
         filters=[dict(field='searchTerm', type='or', filter=fragments)],
         orders=[dict(field='searchFrequencyRank', direction='asc')],
         user_task='用户勾选西柚补词时，核验合格的外部词可以直接用',
-        intent_summary=f'按本批德国男鞋的商品卖点查找 {seed} 相关四词原词，供网页下拉和原词周报核验'))
+        intent_summary=f'按本批德国男鞋的商品卖点查找 {seed} 相关主副长尾原词，供网页下拉和原词周报核验'))
     data = response.get('data') or {}
     if response.get('status') != 200 or not isinstance(data.get('list'), list):
         raise ValueError('西柚关联词未正常返回')
     terms = set()
     for item in data['list']:
         term = de_suggestions.key(item['searchTerm'])
-        if (item.get('country') == 'DE' and precise_tail(term)
+        if (item.get('country') == 'DE' and de_search.candidate(term)
                 and de_search.parse_query(term, slots=True)):
             terms.add(term)
     return sorted(terms), response.get('cost_credits')
@@ -142,7 +142,7 @@ def find(store, repo, profiles, gaps, cancelled, log):
             break
         queries[key] = found
         store.save_setting(CACHE, json.dumps(cache, ensure_ascii=False))
-        log(f'西柚关联查询 {seed}，识别 {len(found)} 条四词以上原词，消耗额度 {cost}。')
+        log(f'西柚关联查询 {seed}，识别 {len(found)} 条主副长尾候选，消耗额度 {cost}。')
         for term in queries[key]:
             if seed not in found_by[term]:
                 found_by[term].append(seed)
@@ -156,10 +156,10 @@ def complements(facts, candidate):
     if facts['category'] == 'outdoor' and candidate['head'] not in (
             'Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe'):
         candidate = dict(candidate, secondary_only=True)
-    check = dict(spec, tier='support')
+    check = dict(spec, tier='short' if de_search.short_tail(candidate['phrase']) else 'support')
     return any(de_slots.matching_needs(check, a, b)
                for q in facts['search_anchors'] if not de_traffic.sparse(q)
-               for a, b in ((q, candidate), (candidate, q)) if not a.get('secondary_only'))
+               for a, b in ((q, candidate), (candidate, q)))
 
 
 def fit(term, profiles):

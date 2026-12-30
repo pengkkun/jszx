@@ -162,7 +162,7 @@ def inspect_aba(window):
     query = QLineEdit()
     query.setPlaceholderText('查找榜单原词')
     row.addWidget(query)
-    uploaded_only = QCheckBox('只看命中本机上传词表的四词以上原词')
+    uploaded_only = QCheckBox('只看命中本机上传词表的主副长尾')
     row.addWidget(uploaded_only)
     count = QLabel()
     row.addWidget(count)
@@ -208,7 +208,7 @@ def inspect_aba(window):
         from . import de_dropdown
         terms = de_dropdown.pending(uploaded, checks)
         if not terms:
-            window.info('德国站下拉', '本机词表中没有可识别且待查验的四词长尾。')
+            window.info('德国站下拉', '本机词表中没有可识别且待查验的主副长尾。')
             return
         msg = (f'将用独立浏览器在 Amazon.de 逐个输入 {len(terms)} 条待查原词的前缀，'
                '配送地为柏林 10115。只保存完整命中项，不登录账号，不调用付费服务。继续？')
@@ -404,7 +404,7 @@ def inspect_expansion(parent, window, repo, uploaded, checks):
                 cell = QTableWidgetItem(value)
                 cell.setToolTip(value)
                 table.setItem(i, j, cell)
-        summary.setText(f"四词以上 {len(rows)} 条　可识别 {sum(bool(r['query']) for r in rows)} 条"
+        summary.setText(f"主副长尾候选 {len(rows)} 条　可识别 {sum(bool(r['query']) for r in rows)} 条"
                         f"　当前显示 {len(visible)} 条　商品比对来自最近一次德国男鞋任务 {review.get('task', '暂无')}")
         table.resizeColumnsToContents()
         table.setColumnWidth(0, 285)

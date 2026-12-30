@@ -20,11 +20,11 @@ def import_history(store, response):
     for item in entities:
         term = de_suggestions.key(item['searchTerm'])
         weeks = [w for w in item['trends'] if w['searchFrequencyRank'] is not None]
-        if precise_tail(term) and weeks:
+        if de_search.candidate(term) and weeks:
             week = max(weeks, key=lambda w: w['reportToDate'])
             rows.append((term, week['reportToDate'], week['searchFrequencyRank'], week['weeklySearchVolume']))
     if not rows:
-        raise ValueError('没有四词以上且有 ABA 排名的德国站周报')
+        raise ValueError('没有合格主副长尾且有 ABA 排名的德国站周报')
     with store.conn() as c:
         c.execute('''CREATE TABLE IF NOT EXISTS xiyou_de_shoe_history (
             phrase TEXT PRIMARY KEY, week_end TEXT NOT NULL, rank INTEGER NOT NULL, volume INTEGER)''')
@@ -50,7 +50,7 @@ def import_samples(store, samples):
         raise ValueError('请导入德国站搜索建议接口记录')
     for sample in samples:
         term, prefix = (de_suggestions.key(sample[k]) for k in ('phrase', 'prefix'))
-        if (sample['site'] != 'completion.amazon.de' or not precise_tail(term)
+        if (sample['site'] != 'completion.amazon.de' or not de_search.candidate(term)
                 or not prefix or prefix == term or not term.startswith(prefix)
                 or not isinstance(sample['values'], list)
                 or date.fromisoformat(sample['observed']) > date.today()):
@@ -68,7 +68,7 @@ def check_prefix(term, prefix):
     from urllib.parse import urlencode
     from urllib.request import Request, urlopen
     term, prefix = map(de_suggestions.key, (term, prefix))
-    if not prefix or prefix == term or not term.startswith(prefix) or not precise_tail(term):
+    if not prefix or prefix == term or not term.startswith(prefix) or not de_search.candidate(term):
         raise ValueError('请输入短于原词的开头部分，保留原词序')
     params = urlencode({'mid': 'A1PA6795UKMFR9', 'alias': 'aps', 'prefix': prefix, 'limit': 10,
                         'suggestion-type': 'KEYWORD', 'lop': 'de_DE', 'site-variant': 'desktop',
@@ -105,7 +105,7 @@ def candidates(board, uploaded):
     rows.update({w: dict(r, current=True) for w, r in de_aba.active(board).items()})
     result = []
     for term, row in rows.items():
-        if term not in uploaded and precise_tail(term):
+        if term not in uploaded and de_search.candidate(term):
             result.append(dict(row, query=classify(term)))
     return sorted(result, key=lambda r: (not r['current'], r['rank'], r['phrase']))
 
@@ -124,7 +124,7 @@ def matches(facts, rows):
         if q['head'] == 'Schuhe':
             if 'Schuhe' not in facts['head_grades']:
                 continue
-            if set(q['attrs']) not in ({'slip'}, {'summer', 'light'}, {'summer', 'slip'},
+            if set(q['attrs']) not in ({'mesh'}, {'canvas'}, {'slip'}, {'summer', 'light'}, {'summer', 'slip'},
                                         {'summer', 'breathable'}, {'light', 'breathable'}):
                 continue
             if 'breathable' in q['attrs'] and 'mesh' not in features:
@@ -140,7 +140,7 @@ def matches(facts, rows):
             continue
         partners = []
         for lead in spec['queries']:
-            if lead.get('external'):
+            if lead.get('external') or not (precise_tail(q['phrase']) or precise_tail(lead['phrase'])):
                 continue
             if (lead['head'] == q['head'] or de_slots.repeated_terms(q, lead)
                     or len(lead['phrase']) + 1 + len(q['phrase']) > 75):

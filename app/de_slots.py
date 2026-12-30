@@ -172,7 +172,7 @@ def distinct_points(spec, first, second):
     return bool(a - b and b - a)
 
 
-STRATEGIES = {'strict': '精准双长尾', 'support': '互补双长尾', 'sample': '范本单长尾＋属性'}
+STRATEGIES = {'strict': '精准双长尾', 'support': '互补双长尾', 'short': '四词以上主长尾＋三词副长尾', 'sample': '范本单长尾＋属性'}
 
 
 def compatible_pair(spec, first, second):
@@ -182,21 +182,33 @@ def compatible_pair(spec, first, second):
 
 def matching_needs(spec, first, second):
     """Structural fit only, for ranking lookups. This never authorizes a title."""
+    # A real slip-on query may introduce an outdoor shoe only when the
+    # following three-word query supplies the confirmed outdoor category.
+    if first.get('secondary_only') and not (
+            spec.get('tier') == 'short' and first['head'] == 'Schuhe' and 'slip' in first['attrs']
+            and second['head'] in ('Wanderschuhe', 'Outdoorschuhe', 'Trekkingschuhe')):
+        return False
     if first['phrase'].split()[-1].casefold() == second['phrase'].split()[0].casefold():
         return False
     if first['head'] == second['head'] or any(h['head'] not in spec['nouns'] for h in (first, second)):
         return False
+    short = spec.get('tier') == 'short'
+    if short:
+        if (spec.get('type_conflict') or not precise_tail(first['phrase'])
+                or not de_search.short_tail(second['phrase'])
+                or de_search.parse_query(second['phrase'], slots=True) != (second['head'], second['attrs'])):
+            return False
+    elif not all(precise_tail(q['phrase']) for q in (first, second)):
+        return False
     families = []
     for hit in (first, second):
-        if not precise_tail(hit['phrase']):
-            return False
         keys = slot_writer.claims(spec, hit['attrs'], hit['head'])
         if not keys:
             return False
         families.append(keys)
     if not families[0].isdisjoint(families[1]) or repeated_terms(first, second):
         return False
-    if spec.get('tier') == 'support':
+    if spec.get('tier') in ('support', 'short'):
         # One query may describe another verified shopping need outside the top three.
         # The suffix still cannot supply the only direct selling point.
         a, b = (_topics(query_profile(spec, q)['needs']) for q in (first, second))
@@ -209,15 +221,19 @@ def pair_diagnosis(spec):
     """Explain what survives each unordered pair check, counting two orders once."""
     queries = spec['queries']
     heads = sorted({q['head'] for q in queries})
-    counts = dict(terms=len(queries), heads=heads, pairs=0, distinct_heads=0,
+    counts = dict(terms=len(queries), heads=heads, pairs=0, distinct_heads=0, short=0,
                   independent=0, matched=0, strict=0, support=0, repeated=[])
     if spec.get('type_conflict'):
         return dict(counts, reason='鞋型待核对，只允许中性单长尾')
+    if not any(precise_tail(q['phrase']) for q in queries):
+        return dict(counts, reason='缺少已核验的四词以上主长尾')
     if len(queries) < 2:
         return dict(counts, reason='可用原词不足两条')
-    levels = [dict(spec, tier=tier) for tier in ('strict', 'support')]
+    levels = [dict(spec, tier=tier) for tier in ('strict', 'support', 'short')]
     collisions = set()
     for a, b in combinations(queries, 2):
+        if not any(precise_tail(q['phrase']) for q in (a, b)):
+            continue
         counts['pairs'] += 1
         if a['head'] == b['head']:
             continue
@@ -228,7 +244,7 @@ def pair_diagnosis(spec):
             continue
         counts['independent'] += 1
         for check in levels:
-            if any(not first.get('secondary_only') and compatible_pair(check, first, second)
+            if any(compatible_pair(check, first, second)
                    for first, second in ((a, b), (b, a))):
                 counts[check['tier']] += 1
                 counts['matched'] += 1
@@ -269,6 +285,8 @@ def attempts(facts):
         yield dict(facts, slots=dict(spec, tier='support'))
         if retry:
             yield dict(facts, slots=dict(expanded, tier='support'))
+        if any(de_search.short_tail(q['phrase']) for q in spec['queries']):
+            yield dict(facts, slots=dict(expanded, tier='short'))
     # The reference titles often use a single full opening followed by evidence.
     # Permit a wider range of confirmed details for this final pass.
     forms = {}
@@ -289,10 +307,10 @@ def attempts(facts):
 def rejection_reason(spec, had_pair_title):
     if spec.get('type_conflict'):
         return '品名与识图鞋型不一致，无法组成双长尾，请核对鞋型'
-    hits = [q for q in spec['queries'] if not precision_issue(spec, q)]
+    hits = [q for q in spec['queries'] if precise_tail(q['phrase']) and not precision_issue(spec, q)]
     points = '、'.join(NEEDS.get(k, k) for k in spec.get('selling_points', ())[:3])
     if not hits:
-        return f"需补词，{len(spec['queries'])} 条已核验原词都未通过精准度检查。本款卖点为{points}，两条原词须各自命中不同卖点，泛词 Schuhe 不能只配季节或宽泛属性"
+        return f"需补词，{sum(precise_tail(q['phrase']) for q in spec['queries'])} 条四词以上已核验原词都未通过精准度检查。本款卖点为{points}，两条原词须各自命中不同卖点，泛词 Schuhe 不能只配季节或宽泛属性"
     if len(hits) < 2:
         return f'需补词，只有「{hits[0]["phrase"]}」通过精准度检查。本款卖点为{points}，缺另一品类词且命中不同卖点的四词长尾'
     if len({q['head'] for q in hits}) == 1:
@@ -336,6 +354,53 @@ def sample_layout(reference, features):
     ending = next((v for k, v in preferred.items() if k in ENDINGS and
                    sample.endswith(' ' + v.lower() + ' ')), '')
     return {k: forms[k] for k in order}, dict(preferred=preferred, ending=ending)
+
+
+def rank_needs(eligible, weights, buyer, queries, families, layout):
+    """Score each supported fact once using its best complete query, never mix rows."""
+    from math import log10
+    points = (buyer or {}).get('points') or []
+    scores = {}
+    for k in eligible:
+        # Up to 25 points from evidence and 10 from the AI's buyer judgement.
+        ai = (10, 8, 6)[points.index(k)] if k in points else 0
+        fit = round(min(weights[k], 100) / 4, 1) + ai
+        reference = 10 if k in layout['preferred'] else 0
+        best = dict(fit=fit, traffic=0, dropdown=0, precision=0, reference=reference,
+                    total=fit + reference, term='')
+        for q in queries:
+            if k not in q['attrs'] and de_shoes.IMPLIED.get(q['head']) != k:
+                continue
+            history = q.get('traffic') or {}
+            if history.get('expired'):
+                history = {}
+            current = q.get('aba_board') or {}
+            rank = current.get('rank') or history.get('rank') or history.get('median_rank')
+            volume = current.get('volume') or history.get('volume') or history.get('median_volume')
+            if not rank and not volume:
+                rank = (q.get('external') or {}).get('rank')
+                volume = (q.get('external') or {}).get('volume')
+            # Log scales keep exceptionally large volumes from dominating fit.
+            strength = max(0, 1 - log10(max(1, rank)) / 7) if rank else 0
+            demand = min(1, log10(1 + max(0, volume or 0)) / 4)
+            traffic = round(15 * strength + 10 * demand, 1)
+            dropdown = max(5, 16 - q['suggestion']['rank'])
+            precision = (10 if precise_tail(q['phrase']) else 5) + 3 * (q['head'] != 'Schuhe') + 2 * q['head_first']
+            sample = 10 if q['reference'] else reference
+            total = round(fit + traffic + dropdown + precision + sample, 1)
+            if total > best['total']:
+                best = dict(fit=fit, traffic=traffic, dropdown=dropdown, precision=precision,
+                            reference=sample, total=total, term=q['original'])
+        scores[k] = best
+    chosen, seen = [], set()
+    for key in sorted(scores, key=lambda k: (-scores[k]['total'], -weights[k], k)):
+        topics = _topics([NEEDS[key]]) | {families.get(key, key)}
+        if seen.isdisjoint(topics):
+            chosen.append(key)
+            seen.update(topics)
+            if len(chosen) == 3:
+                break
+    return chosen, scores
 
 
 def sample_fit(spec, title, keys):
@@ -471,7 +536,7 @@ def _alternate_openings(spec, hit, start):
 
 
 def secondary_core(spec, hit, start):
-    """A short workbook phrase is a product slot only, never a second tail."""
+    """An unpaired workbook phrase in the sample tier cannot count as a second tail."""
     if spec.get('type_conflict'):
         return
     for row in spec['keywords']:
@@ -515,7 +580,7 @@ def keyword_titles(spec, hit, start):
             else:
                 yield from _alternate_openings(spec, hit, start)
         return
-    if spec.get('type_conflict') or hit.get('secondary_only'):
+    if spec.get('type_conflict'):
         return
     for other in spec['queries']:
         if not compatible_pair(spec, hit, other):
@@ -665,7 +730,10 @@ def prepare(product, rows, obs, *, config=None):
     if 'hiking' in named:
         shoe_sets.append({'hiking'})
     if 'mesh' in features:
+        shoe_sets.append({'mesh'})
         shoe_sets.extend([{'mesh', 'light'}, {'summer', 'breathable'}])
+    if 'canvas' in named:
+        shoe_sets.append({'canvas'})
     if 'light' in named:
         shoe_sets.extend({season, 'light'} for season in seasons)
     if {'breathable', 'light'} <= named.keys() and 'mesh' in features:
@@ -705,7 +773,7 @@ def prepare(product, rows, obs, *, config=None):
             continue
         if bands and re.search(r'\bohne\b|schnürsenkellos', q['phrase'], re.I):
             continue
-        if h in de_search.SEASON_HEADS and (not precise_tail(q['phrase']) or len(q['attrs']) < 2):
+        if h in de_search.SEASON_HEADS and (not de_search.candidate(q['phrase']) or len(q['attrs']) < 2):
             continue
         # "Gepolstert" must refer to confirmed collar padding and an explicit
         # casual style. A padded collar does not imply a cushioned sole.
@@ -713,7 +781,11 @@ def prepare(product, rows, obs, *, config=None):
             continue
         if h == 'Schuhe' and set(q['attrs']) not in shoe_sets:
             continue
-        if precise_tail(q['phrase']):
+        if de_search.candidate(q['phrase']):
+            if not precise_tail(q['phrase']):
+                q['secondary_only'] = True
+                if conflict:
+                    continue
             if h == 'Halbschuhe' and (conflict or 'low' not in features
                                       or not set(q['attrs']).intersection(LOW_SHOE_DETAILS)):
                 continue
@@ -789,14 +861,9 @@ def prepare(product, rows, obs, *, config=None):
     # Rank only factual needs. A repeat pass with the expanded bank must
     # never ask the model to change its answer to fit the new vocabulary.
     eligible = {}
-    seen.clear()
     for k in sorted(weights, key=weights.get, reverse=True):
         if k not in TITLE_FORMS or k not in features or weights[k] < 40:
             continue
-        family = families.get(k, k)
-        if family in seen:
-            continue
-        seen.add(family)
         eligible[k] = dict(need=NEEDS[k], source='品名' if k in named else '图片')
     buyer = product.get('buyer_order')
     if buyer is None and config:
@@ -806,19 +873,10 @@ def prepare(product, rows, obs, *, config=None):
         facts['buyer_order'] = buyer
         if buyer.get('warning'):
             facts['review_notes'].append(buyer['warning'])
-        if buyer.get('points'):
-            selected, seen = [], set()
-            for k in [*buyer['points'], *selling, *sorted(eligible, key=weights.get, reverse=True)]:
-                family = families.get(k, k)
-                topic = _topics([NEEDS[k]]) if k in eligible else set()
-                if not topic or family in seen or seen & topic:
-                    continue
-                selected.append(k)
-                seen.update({family, *topic})
-                if len(selected) == 3:
-                    break
-            if selected:
-                selling = selected
+    sample_forms, layout = sample_layout(ref or '', features)
+    ranked, scores = rank_needs(eligible, weights, buyer, queries, families, layout)
+    facts['need_scores'] = scores
+    selling = ranked or selling
     facts['selling_points'] = selling
     required = [families.get(k, k) for k in selling[:1]]
     for q in queries:
@@ -831,13 +889,12 @@ def prepare(product, rows, obs, *, config=None):
             info = facts['attribute_grades'][k]
             if len(info['keywords']) < 3:
                 info['keywords'].append(dict(phrase=q['original'], sources=q['sources'][:3]))
-    if not any(not q.get('secondary_only') or (q['head'] != 'Sneaker' and 'slip' in q['attrs'])
-               for q in queries):
+    if not any(precise_tail(q['phrase']) and (not q.get('secondary_only') or
+               (q['head'] != 'Sneaker' and 'slip' in q['attrs'])) for q in queries):
         facts['missing_main'] = ('需查验 Amazon.de 下拉原词 ' + ' / '.join(pending[:6]) if pending
                                  else '缺少与商品证据匹配、已核验的四词以上主长尾')
     facts['pending_suggestions'] = pending
     facts['search_anchors'] = queries
-    sample_forms, layout = sample_layout(ref or '', features)
     if bands:
         sample_forms['slip'] = ('Zum Reinschlüpfen',)
         layout['preferred'].pop('slip', None)
