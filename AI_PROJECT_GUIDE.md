@@ -1,3 +1,5 @@
+> 0.10.86 德国男鞋用 de_competitors 按源文件内容摘要保存 ASIN 单元格。仅在启用西柚补词且本批有缺口时，经 ManagedWordRepository 获取同类商品的德国站自然流量词。只允许 de_sources.build 把这些原词送入现有下拉和周报校验。competitors 仅供审核，不替代 uploaded_sources、external 或商品证据。反查结果按七天周期缓存，所选 ASIN 列表不变时轮换下一批。不得将竞品标题解析成商品属性。
+
 > 0.10.85 德国男鞋由 de_slots.search_rank 区分开头优先级和同档排序因素，de_choice.shortlist 按完整原词开头轮流选取同优先级候选。de_slots.attempts 先在原档重试有证据的标题属性，再降档。slot_writer.compose_prepared 按档位记录失败原因，同档重试成功时保留审核说明。补充属性只能用于后段，不能替换原词。旧草稿通过保存的 slots 快照进行校验。
 
 > 0.10.84 德国男鞋通过 de_choice.buyer_order 单独排序可核实的购买需求，再组装及选稿。Plan.group 在初筛、补词和重排间传递 buyer_order。不可把模型自拟信息作为事实。新稿的 slots.lead_first 要求从完整原词开始，单长尾后段可用来自所选词表的 supplementary_core，不可把这段计入 search_queries。旧快照仍用原来的开头校验。批次统计中的独立词对指 pair_diagnosis.matched，核对范围仅限本批可用原词。

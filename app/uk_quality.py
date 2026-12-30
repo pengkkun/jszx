@@ -399,6 +399,9 @@ def _review_lines(assigned):
             for i, lead in enumerate(leads, 1):
                 check = lead['suggestion']
                 lines.append(f"长尾 {i} 来源　" + ' / '.join(lead['sources']))
+                for hit in lead.get('competitors', ()):
+                    lines.append(f"西柚德国竞品 {hit['asin']} · {hit['source']} · {hit['observed']} 查得"
+                                 f"自然流量 {hit['organic']}，自然排名 {hit['rank'] or '未返回'}（非周搜索量）")
                 if lead.get('external'):
                     proof = lead['external']
                     if proof.get('related_seeds'):

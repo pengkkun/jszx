@@ -100,6 +100,10 @@ class ManagedWordRepository(LocalWordRepository):
         from ..de_expansion import import_history
         return import_history(self._store, response)
 
+    def de_competitors(self, mode, key):
+        from ..de_competitors import fetch
+        return fetch(self._mcp_url, mode, key)
+
     def related_de_terms(self, seed, fragments, cycle):
         from ..de_discovery import fetch
         return fetch(self._mcp_url, seed, fragments, cycle)

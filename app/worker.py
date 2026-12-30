@@ -641,13 +641,14 @@ class GenerateWorker(QThread):
             except (AIError, ValueError, KeyError, TypeError) as exc:
                 self.log.emit(f'{sku} 已有补词预筛失败（{type(exc).__name__}），按上传原词查缺。')
                 profiles.append(old.facts)
+        origins = {}
         rows, external = de_sources.build(
             selected, self.store, self._de_board, self.word_repo,
-            True, self.cancelled, self.log.emit, profiles)
+            True, self.cancelled, self.log.emit, profiles, self.selected_library_ids, origins)
         if self.cancelled.is_set():
             return
         rows = rules.filter_bank(rows)
-        evidence = dict(allow_xiyou=True, de_external=external, de_aba=self.de_aba,
+        evidence = dict(allow_xiyou=True, de_external=external, de_aba=self.de_aba, de_competitors=origins,
                         de_suggestions=de_suggestions.load(self.store), de_traffic=de_traffic.load(self.store))
         for sku, old in waiting.items():
             if self.cancelled.is_set():

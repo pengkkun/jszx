@@ -310,8 +310,17 @@ class Store:
         entries=list(entries)
         if clothing_major is None and clothing_minor is None and entries and entries[0].get('product_category')=='DE男士运动鞋':
             big,small,target='鞋子','德国男士运动鞋','DE男士运动鞋'
+        cells = entries[0].get('de_asin_cells') if entries and target == 'DE男士运动鞋' else None
+        if cells is None and target == 'DE男士运动鞋' and Path(path).suffix.lower() in ('.xls', '.xlsx', '.xlsm'):
+            from .de_competitors import cells as read_cells
+            from .excel_io import read_rows
+            cells = read_cells(read_rows(path))
         count=self.upsert_keywords(entries)
         with self.conn() as c:
+            if cells is not None:
+                from .de_competitors import INDEX
+                c.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)',
+                          (INDEX + digest, json.dumps(cells, ensure_ascii=False)))
             original=c.execute('SELECT id FROM keyword_libraries WHERE file_name=? ORDER BY id LIMIT 1',
                                (file_name,)).fetchone()
             found=c.execute('SELECT id FROM keyword_libraries WHERE file_name=? AND content_sha256=?',

@@ -212,4 +212,8 @@ def read_book(path):
                         merged[key] = item
                     elif source not in merged[key]['sources']:
                         merged[key]['sources'].append(source)
-    return list(merged.values())
+    entries = list(merged.values())
+    if entries:
+        from .de_competitors import cells
+        entries[0]['de_asin_cells'] = cells(sheets)
+    return entries

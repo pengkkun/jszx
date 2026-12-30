@@ -83,7 +83,7 @@ def known(rows, store, board):
     return append_external(rows, permitted), permitted
 
 
-def build(rows, store, board, repo, enabled, cancelled, log, profiles=()):
+def build(rows, store, board, repo, enabled, cancelled, log, profiles=(), library_ids=(), origins=None):
     uploaded = de_suggestions.uploaded(rows)
     checks = de_suggestions.load(store)
     traffic = de_traffic.load(store)
@@ -94,6 +94,10 @@ def build(rows, store, board, repo, enabled, cancelled, log, profiles=()):
         log(f'按现有下拉和词源核对 {len(gaps)} 款，{sum(map(bool, gaps))} 款优先查其他鞋类词。')
     discovered = de_discovery.find(store, repo, profiles, gaps, cancelled, log) if enabled else {}
     terms.update(discovered)
+    if enabled and origins is not None and not cancelled.is_set():
+        from . import de_competitors
+        origins.update(de_competitors.find(store, repo, library_ids, profiles, gaps, cancelled, log))
+        terms.update(origins)
     if enabled and repo:
         try:
             terms.update(de_suggestions.key(r['phrase']) for r in repo.bank_rows(de_aba.CATEGORY))
@@ -141,6 +145,9 @@ def build(rows, store, board, repo, enabled, cancelled, log, profiles=()):
     elif missing:
         log('当前连接不支持在线原词查询，补词只使用已有西柚排名或搜索量记录。')
     permitted = {t: external[t] for t in other if t in external}
+    if origins:
+        log(f'竞品原词中，所选词表已收录 {len(origins.keys() & uploaded.keys())} 条，'
+            f'表外通过下拉与周报 {len(origins.keys() & permitted.keys())} 条。')
     merged = append_external(rows, permitted, discovered)
     log(f'西柚表外词 {len(permitted)} 条通过原词和下拉核验，逐款再查商品证据。')
     return merged, permitted

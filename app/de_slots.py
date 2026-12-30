@@ -734,6 +734,8 @@ def prepare(product, rows, obs, *, config=None):
             else:
                 continue
             q['suggestion'] = product.get('de_suggestions', {}).get(term)
+            if product.get('allow_xiyou') and term in product.get('de_competitors', {}):
+                q['competitors'] = product['de_competitors'][term]
             if not de_suggestions.verified(q):
                 pending.append(q['original'])
                 continue
